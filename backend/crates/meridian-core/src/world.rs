@@ -207,7 +207,7 @@ impl World {
                 prosperity: 0.85,
                 prosperity_window: pw,
                 treasury,
-                civic_output_per_capita: 0.08,
+                civic_output_per_capita: 0.40,
                 waste_backlog: 0,
                 bank: PlanetBank::new(pid, reserves),
                 total_developable_plots: total_plots,
@@ -501,7 +501,7 @@ impl World {
                 prosperity: (0.78 + d.habitability * 0.12).clamp(0.70, 0.92),
                 prosperity_window: pw,
                 treasury,
-                civic_output_per_capita: 0.08,
+                civic_output_per_capita: 0.40,
                 waste_backlog: 0,
                 bank: PlanetBank::new(&d.pid, reserves),
                 total_developable_plots: total_plots,
@@ -1011,6 +1011,34 @@ impl World {
             }
         }
         moved_total
+    }
+
+    /// Upgrade legacy inhabited planets' fiscal output per capita and rescue depressed prosperity.
+    pub fn migrate_civic_economy(&mut self) -> u32 {
+        let mut updated = 0u32;
+        for p in self.planets.values_mut() {
+            if p.city_count == 0 {
+                continue;
+            }
+            let mut changed = false;
+            if p.civic_output_per_capita < 0.40 {
+                p.civic_output_per_capita = 0.40;
+                changed = true;
+            }
+            let min_cap = (p.city_count * 3000) as f64;
+            if p.city_capacity < min_cap {
+                p.city_capacity = min_cap;
+                changed = true;
+            }
+            if p.prosperity < 0.68 {
+                p.prosperity = 0.68;
+                changed = true;
+            }
+            if changed {
+                updated += 1;
+            }
+        }
+        updated
     }
 
     fn refund_sell_order_inventory(
@@ -1689,7 +1717,7 @@ impl World {
         let active_companies = self.companies.len() as f64;
         let civic_cpi = self.cpi.clamp(0.5, 3.0);
         let max_comfortable_money = to_money(
-            ((total_pop * 18.0 + active_companies * 12_000.0) * civic_cpi).max(300_000.0),
+            ((total_pop * 90.0 + active_companies * 12_000.0) * civic_cpi).max(300_000.0),
         ) as i128;
         let total_circ = self.total_currency_in_system();
 
@@ -1697,12 +1725,12 @@ impl World {
             let Some(p) = self.planets.get_mut(planet_id) else {
                 return HashMap::new();
             };
-            let treasury_floor = to_money((p.population * 4.0 * civic_cpi).max(6_000.0 * civic_cpi));
+            let treasury_floor = to_money((p.population * 20.0 * civic_cpi).max(30_000.0 * civic_cpi));
             if p.treasury < treasury_floor && total_circ < max_comfortable_money.saturating_mul(3) {
                 let normal_drip =
                     to_money(p.population * p.civic_output_per_capita * p.prosperity.max(0.5) * civic_cpi);
                 let gap_drip = ((treasury_floor - p.treasury) / 4).max(1);
-                let civic_mint = normal_drip.min(gap_drip).max(0);
+                let civic_mint = normal_drip.max(gap_drip / 4).min(gap_drip).max(0);
                 if civic_mint > 0 {
                     p.treasury += civic_mint;
                     self.ledger.record_mint(civic_mint);
@@ -1838,16 +1866,21 @@ impl World {
             }
             let item_cap = item_budget / (want_qty.max(1) as Money);
 
-            let calm_anchor = prev_bid.min(slow_p.saturating_mul(125) / 100).max(slow_p);
+            let calm_anchor = if stock_have > 0 {
+                prev_bid.min(slow_p.saturating_mul(125) / 100).max(slow_p)
+            } else {
+                prev_bid.max(slow_p)
+            };
             let ramp_cap = calm_anchor
                 .saturating_mul(108)
                 .saturating_div(100)
                 .max(to_money(0.05 * self.cpi));
             let band_cap = price_band_max(self.reference_price_for(&sid, item));
 
-            let (order_qty, raw_bid, should_ratchet_prev) = if pumped_ask {
-                // Never chase pumped asks; rest passively at slow EMA
-                (want_qty, slow_p.min(item_cap.max(slow_p)), false)
+            let use_passive_buffer = pumped_ask && stock_have > 0;
+            let (order_qty, raw_bid, should_ratchet_prev) = if use_passive_buffer {
+                // Never chase pumped asks while strategic buffer remains; rest passively at slow EMA
+                (want_qty, slow_p.min(item_cap), false)
             } else if let Some(ask_p) = ba {
                 let admissible_ask = ask_p.min(ramp_cap).min(band_cap);
                 if item_cap >= admissible_ask {
@@ -1903,6 +1936,14 @@ impl World {
                     .unwrap()
                     .prev_bids
                     .insert(item.clone(), clean_bid);
+            } else if prev_bid > slow_p {
+                // Gently relax stale prev_bids downward toward slow_p so it never acts as a one-way ratchet.
+                let decayed = (prev_bid.saturating_mul(95) / 100).max(slow_p);
+                self.planets
+                    .get_mut(planet_id)
+                    .unwrap()
+                    .prev_bids
+                    .insert(item.clone(), decayed);
             }
 
             let oid = reusable_order_ids.remove(item).unwrap_or_else(|| {

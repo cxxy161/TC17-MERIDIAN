@@ -9,6 +9,22 @@ export interface ChangelogEntry {
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    version: '2026.11.29-r3',
+    date: '2026-11-29',
+    title: '城市买单死锁修复、需求与市政预算提振及人口恢复',
+    frontend: [
+      '更新日志同步本版本需求与城市恢复热修说明（登录后自动弹窗提示）',
+    ],
+    api: [
+      'API 文档补充 Game.market.quote 完整盘口（bids / asks）、Game.deployShip、ship.pack() 及 Game.cpu 时间桶字段说明',
+    ],
+    backend: [
+      '修复无缓冲储备时城市买单出价被 calm_anchor 死锁在慢均线 1.35 倍的问题，并增加 prev_bids 向下松弛衰减，防止单向棘轮永久锁高价',
+      '将城市消费需求基数上调至 3x，市政人均产出与财政预算兜底上调至 5x，避免供需挤压并恢复健康吃单',
+      '缩短繁荣度窗口并加快人口恢复增速，同时在加载历史低迷存档时将跌破 0.68 的星球繁荣度温和复位至 0.68 起步线',
+    ],
+  },
+  {
     version: '2026.11.29-r2',
     date: '2026-11-29',
     title: '经济与城市缓冲机制、货船双向流转、编辑器体验与报错定位升级',

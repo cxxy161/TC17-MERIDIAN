@@ -478,7 +478,7 @@ impl Planet {
         }
         if self.population >= self.city_capacity * 0.82 && catalog.items.contains_key("building_mat") {
             let e = demands.entry("building_mat".to_string()).or_insert(0);
-            *e += (self.city_level * 2).max(2);
+            *e += (self.city_level * 6).max(6);
         }
         demands
     }
@@ -521,10 +521,10 @@ impl Planet {
         }
         let win_sat = self.prosperity_window.iter().sum::<f64>() / self.prosperity_window.len().max(1) as f64;
 
-        let delta = if win_sat > 0.78 {
-            ((win_sat - 0.78) * 0.004).min(0.0008)
-        } else if win_sat < 0.62 {
-            ((win_sat - 0.62) * 0.002).max(-0.0004)
+        let delta = if win_sat > 0.65 {
+            ((win_sat - 0.65) * 0.015).min(0.004)
+        } else if win_sat < 0.48 {
+            ((win_sat - 0.48) * 0.003).max(-0.0008)
         } else {
             0.0
         };
@@ -549,21 +549,21 @@ impl Planet {
         }
 
         // City capacity vertical upgrade: requires full upgrade material demand (scaling with level)
-        let mat_req = (self.city_level * 2).max(2);
+        let mat_req = (self.city_level * 6).max(6);
         let mat_bought = *self.bought_this_tick.get("building_mat").unwrap_or(&0);
-        if self.city_level < 12
-            && self.prosperity_window.len() >= 120
+        if self.city_level < 20
+            && self.prosperity_window.len() >= 30
             && self.population >= self.city_capacity * 0.85
             && mat_bought >= mat_req
         {
             self.city_level += 1;
-            self.city_capacity += (self.city_count * 1000) as f64;
+            self.city_capacity += (self.city_count * 3000) as f64;
         }
 
-        if self.prosperity_window.len() >= 120 {
+        if self.prosperity_window.len() >= 30 {
             if self.prosperity > 0.65 {
                 let growth_driver = (self.prosperity - 0.58).min(1.5);
-                let grown = self.population * (1.0 + 0.00018 * growth_driver);
+                let grown = self.population * (1.0 + 0.0012 * growth_driver);
                 self.population = grown.min(self.city_capacity);
             } else if self.prosperity < 0.45 {
                 self.population = (self.population * 0.99994).max(500.0);

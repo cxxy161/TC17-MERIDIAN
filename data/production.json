@@ -68,7 +68,7 @@
       "volume": 0.1,
       "mass": 0.0,
       "ref_price": 2.0,
-      "base_demand_per_1k": 1.2,
+      "base_demand_per_1k": 3.6,
       "tags": ["power"]
     },
     {
@@ -82,7 +82,7 @@
       "volume": 1.0,
       "mass": 1.0,
       "ref_price": 2.5,
-      "base_demand_per_1k": 2.0,
+      "base_demand_per_1k": 6.0,
       "tags": ["basic_survival"]
     },
     {
@@ -96,7 +96,7 @@
       "volume": 0.8,
       "mass": 0.6,
       "ref_price": 3.0,
-      "base_demand_per_1k": 1.8,
+      "base_demand_per_1k": 5.4,
       "tags": ["basic_survival"]
     },
     {
@@ -124,7 +124,7 @@
       "volume": 0.1,
       "mass": 0.1,
       "ref_price": 6.0,
-      "base_demand_per_1k": 1.5,
+      "base_demand_per_1k": 4.5,
       "tags": ["waste_service"]
     },
     {
@@ -180,7 +180,7 @@
       "volume": 1.0,
       "mass": 0.9,
       "ref_price": 4.5,
-      "base_demand_per_1k": 2.2,
+      "base_demand_per_1k": 6.6,
       "tags": ["basic_survival"]
     },
     {
@@ -194,7 +194,7 @@
       "volume": 1.1,
       "mass": 1.1,
       "ref_price": 14.0,
-      "base_demand_per_1k": 0.9,
+      "base_demand_per_1k": 2.7,
       "tags": ["tier1_plus"]
     },
     {
@@ -208,7 +208,7 @@
       "volume": 1.2,
       "mass": 0.7,
       "ref_price": 22.0,
-      "base_demand_per_1k": 0.6,
+      "base_demand_per_1k": 1.8,
       "tags": ["tier1_plus"]
     },
     {
@@ -250,7 +250,7 @@
       "volume": 2.2,
       "mass": 2.4,
       "ref_price": 14.0,
-      "base_demand_per_1k": 0.8,
+      "base_demand_per_1k": 2.4,
       "tags": ["build"]
     },
     {
@@ -264,7 +264,7 @@
       "volume": 1.2,
       "mass": 1.0,
       "ref_price": 22.0,
-      "base_demand_per_1k": 0.5,
+      "base_demand_per_1k": 1.5,
       "tags": ["tier1_plus", "repair"]
     },
     {

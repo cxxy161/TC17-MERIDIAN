@@ -231,6 +231,13 @@ impl GameEngine {
                     "已将历史滞留轨道站的瞬时物品（电力/排污凭证）无损归还星球地面库存"
                 );
             }
+            let migrated_civic = restored_world.migrate_civic_economy();
+            if migrated_civic > 0 {
+                tracing::info!(
+                    migrated_civic,
+                    "已将历史存档行星的市政产出系数同步升级至 20x 需求规模"
+                );
+            }
             let bundles = store.load_all_player_bundles()?;
             let memories = store.load_all_player_memories()?;
             let genomes = store.load_all_npc_genomes()?;
