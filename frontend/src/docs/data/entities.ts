@@ -602,6 +602,7 @@ export const ENTITY_ENTRIES: DocEntry[] = [
         rows: [
           { signature: 'ship.dispatch(to: string, cargo?: Record<string, number>)', returns: 'RetCode', desc: '从当前位置 `ship.location` 起飞，将指定混装货物或空船运往目的地 `to`', id: 'Ship.dispatch' },
           { signature: 'ship.repair()', returns: 'RetCode', desc: '消耗当前位置的 `daily_goods` 将飞船耐久恢复至 100', id: 'Ship.repair' },
+          { signature: 'ship.pack()', returns: 'RetCode', desc: '将空载且满耐久的空闲货船拆解打包回当前位置的仓库物品库存', id: 'Ship.pack' },
         ],
       },
       {
@@ -610,6 +611,7 @@ export const ENTITY_ENTRIES: DocEntry[] = [
           { label: 'Game.ships', id: 'Game.ships' },
           { label: 'Ship.dispatch', id: 'Ship.dispatch' },
           { label: 'Ship.repair', id: 'Ship.repair' },
+          { label: 'Ship.pack', id: 'Ship.pack' },
         ],
       },
     ],
@@ -753,6 +755,69 @@ export const ENTITY_ENTRIES: DocEntry[] = [
         items: [
           { label: 'Ship', id: 'Ship' },
           { label: 'Ship.dispatch', id: 'Ship.dispatch' },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'Ship.pack',
+    title: 'pack',
+    group: '实体与数据结构',
+    parent: 'Ship',
+    kind: '方法',
+    summary: '将空载且满耐久的空闲货船拆解打包回当前位置的仓库物品库存，以便挂单出售或运载转运',
+    keywords: 'Ship.pack 打包 收船 拆解 仓库 出售 ship_small ship_medium ship_large',
+    blocks: [
+      {
+        kind: 'prose',
+        text: '仅当飞船处于空闲（`!ship.isBusy`）、货舱为空且满耐久（`durability >= 99.9` 或同 tick 已调用 `repair()`）时，可将其打包为对应的货船物品（`ship_small` / `ship_medium` / `ship_large`）放回 `ship.location` 仓库。打包后该 `Ship` 实例从 `Game.ships` 移除。',
+      },
+      {
+        kind: 'syntax',
+        code: 'ship.pack(): RetCode',
+      },
+      {
+        kind: 'params',
+        rows: [],
+      },
+      {
+        kind: 'returns',
+        type: 'RetCode',
+        desc: '返回 `OK` 表示打包意图已入队；否则返回负数错误码',
+      },
+      {
+        kind: 'errors',
+        rows: [
+          { code: 'ERR_NOT_OWNER', when: '飞船不属于本公司' },
+          { code: 'ERR_BUSY', when: '飞船正在航行中或本 tick 已被指派航行 / 打包' },
+          { code: 'ERR_INVALID_TARGET', when: '货舱未清空，或船体耐久未满（`< 99.9` 且本 tick 未先调用 `repair()`）' },
+          { code: 'ERR_FULL', when: '本 tick 写操作配额已满' },
+        ],
+      },
+      {
+        kind: 'settlement',
+        items: [
+          '落账阶段按 `Game.ships` 实时状态复核：若同 tick 先执行了 `ship.repair()`，则打包时按满耐久放行；否则因耐久或货舱条件不满足在 `Game.lastTick.rejected` 报 `ERR_INVALID_TARGET`。',
+        ],
+      },
+      {
+        kind: 'example',
+        caption: '将闲置在轨道站的空船打包以便挂单出售',
+        code: `module.exports.loop = function () {
+  for (const s of Object.values(Game.ships)) {
+    if (!s.isBusy && s.location.startsWith('ST:') && s.durability >= 99.9) {
+      s.pack();
+      break;
+    }
+  }
+};`,
+      },
+      {
+        kind: 'links',
+        items: [
+          { label: 'Ship', id: 'Ship' },
+          { label: 'Ship.repair', id: 'Ship.repair' },
+          { label: 'Game.deployShip', id: 'Game.deployShip' },
         ],
       },
     ],
@@ -1089,12 +1154,12 @@ export const ENTITY_ENTRIES: DocEntry[] = [
     title: 'MarketQuote',
     group: '实体与数据结构',
     kind: '类型',
-    summary: '站点物品盘口汇总报价结构，由 Game.market.quote 返回',
-    keywords: 'MarketQuote 报价 bestBid bestAsk lastPrice emaFast emaSlow vol50t',
+    summary: '站点物品盘口完整订单与汇总报价结构，由 Game.market.quote 返回',
+    keywords: 'MarketQuote 报价 bestBid bestAsk lastPrice emaFast emaSlow vol50t bids asks 订单',
     blocks: [
       {
         kind: 'prose',
-        text: '聚合指定空间站单一物品的实时盘口最优报价与均线成交指标。',
+        text: '聚合指定空间站单一物品的实时盘口最优报价、均线成交指标，以及当前活跃买单 `bids` / 卖单 `asks` 完整列表。',
       },
       {
         kind: 'fields',
@@ -1107,12 +1172,15 @@ export const ENTITY_ENTRIES: DocEntry[] = [
           { name: 'emaFast', type: 'number', desc: '短期快速成交均价指数均线' },
           { name: 'emaSlow', type: 'number', desc: '长期慢速参考均价指数均线' },
           { name: 'vol50t', type: 'number', desc: '最近 50 个 tick 累计成交总件数' },
+          { name: 'bids', type: 'MarketOrder[]', desc: '按价格从高到低排序的活跃买单完整列表（含 `id`、`ownerId`、`price`、`amount`、`totalAmount`、`created`）' },
+          { name: 'asks', type: 'MarketOrder[]', desc: '按价格从低到高排序的活跃卖单完整列表（同上字段）' },
         ],
       },
       {
         kind: 'links',
         items: [
           { label: 'Game.market.quote', id: 'Game.market.quote' },
+          { label: 'MarketOrder', id: 'MarketOrder' },
           { label: 'Game.market.depth', id: 'Game.market.depth' },
         ],
       },

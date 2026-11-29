@@ -146,6 +146,8 @@ const expected = new Map([
   ['set_active', 'Building.setActive'],
   ['dispatch_ship', 'Ship.dispatch'],
   ['repair_ship', 'Ship.repair'],
+  ['deploy_ship', 'Game.deployShip'],
+  ['pack_ship', 'Ship.pack'],
   ['create_order', 'Game.market.createOrder'],
   ['cancel_order', 'Game.market.cancelOrder'],
   ['deal_order', 'Game.market.deal'],
@@ -158,7 +160,7 @@ const expected = new Map([
 const jsRunner = readFileSync(join(root, 'backend/crates/meridian-sandbox/src/js_runner.rs'), 'utf8');
 const hosts = new Set(
   Array.from(jsRunner.matchAll(/__meridian_([a-z_]+)/g), (m) => m[1]).filter(
-    (h) => h !== 'run_tick' && h !== 'eval_console',
+    (h) => h !== 'run_tick' && h !== 'eval_console' && h !== 'compile_module' && h !== 'compiled_mod',
   ),
 );
 for (const host of hosts) {

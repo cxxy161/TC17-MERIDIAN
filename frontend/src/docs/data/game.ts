@@ -49,6 +49,12 @@ export const GAME_ENTRIES: DocEntry[] = [
             desc: '按全局唯一字符串 ID 直接检索任意自有或公开世界对象',
             id: 'Game.getObjectById',
           },
+          {
+            signature: 'Game.deployShip(location: string, shipType: \'ship_small\' | \'ship_medium\' | \'ship_large\', qty?: number)',
+            returns: 'RetCode',
+            desc: '将地面或空间站仓库中存放的成品货船部署为可调度的 Ship 实例',
+            id: 'Game.deployShip',
+          },
         ],
       },
       {
@@ -154,13 +160,16 @@ export const GAME_ENTRIES: DocEntry[] = [
       },
       {
         kind: 'syntax',
-        code: 'readonly Game.cpu: {\n  readonly limit: number;\n  getUsed(): number;\n}',
+        code: 'readonly Game.cpu: {\n  readonly limit: number;\n  readonly tickLimit: number;\n  readonly bucket: number;\n  readonly bucketLimit: number;\n  getUsed(): number;\n}',
       },
       {
         kind: 'fields',
         title: '子属性（Properties）',
         rows: [
-          { name: 'limit', type: 'number', desc: '单 tick 允许的最大玩家脚本执行毫秒数（默认 `10` ms）' },
+          { name: 'limit', type: 'number', desc: '单 tick 允许的基础玩家脚本执行毫秒数' },
+          { name: 'tickLimit', type: 'number', desc: '本 tick 结合剩余时间桶后实际可用的 CPU 毫秒上限' },
+          { name: 'bucket', type: 'number', desc: '当前累计可用 CPU 时间桶余额（ms）' },
+          { name: 'bucketLimit', type: 'number', desc: 'CPU 时间桶最大蓄水上限（ms）' },
         ],
       },
       {
@@ -639,6 +648,71 @@ export const GAME_ENTRIES: DocEntry[] = [
         items: [
           { label: 'ID 与坐标约定', id: 'guides/ids' },
           { label: 'Memory', id: 'Memory' },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'Game.deployShip',
+    title: 'deployShip',
+    group: 'Game 接口',
+    parent: 'Game',
+    kind: '方法',
+    summary: '将仓库中的成品货船物品（ship_small / ship_medium / ship_large）部署为可调度的 Ship 实例',
+    keywords: 'Game.deployShip 部署 飞船 货船 出库 ship_small ship_medium ship_large',
+    blocks: [
+      {
+        kind: 'prose',
+        text: '船坞建造或市场购入的货船首先以物品形式存放在地面或空间站仓库中。调用本方法消耗指定位置仓库中的货船物品，生成并启用对应数量的 `Ship` 实体（可在 `Game.ships` 中检索调度）。',
+      },
+      {
+        kind: 'syntax',
+        code: "Game.deployShip(location: string, shipType: 'ship_small' | 'ship_medium' | 'ship_large', qty?: number): RetCode",
+      },
+      {
+        kind: 'params',
+        rows: [
+          { name: 'location', type: 'string', required: 'required', desc: '仓库所在位置 ID（行星 ID 如 `P:0` 或空间站 ID 如 `ST:0`）' },
+          { name: 'shipType', type: "'ship_small' | 'ship_medium' | 'ship_large'", required: 'required', desc: '要部署的货船物品类型' },
+          { name: 'qty', type: 'number', required: 'optional', desc: '部署数量（正整数，默认 `1`，单次上限 `64`）' },
+        ],
+      },
+      {
+        kind: 'returns',
+        type: 'RetCode',
+        desc: '返回 `OK` 表示仓库库存充足且部署意图已入队；否则返回负数错误码',
+      },
+      {
+        kind: 'errors',
+        rows: [
+          { code: 'ERR_INVALID_ARGS', when: '`shipType` 不是合法船型，或 `qty` 非法（`<= 0` 或 `> 64`）' },
+          { code: 'ERR_NOT_FOUND', when: '`location` 对应的行星或空间站不存在' },
+          { code: 'ERR_NOT_ENOUGH_RESOURCES', when: '`location` 仓库中该型号货船物品数量不足 `qty`' },
+          { code: 'ERR_FULL', when: '本 tick 写操作配额已满' },
+        ],
+      },
+      {
+        kind: 'settlement',
+        items: [
+          '落账复核时若该位置仓库中的货船物品已被同 tick 先执行挂单或运走导致数量不足，将在 `Game.lastTick.rejected` 报 `ERR_NOT_ENOUGH_RESOURCES`。',
+        ],
+      },
+      {
+        kind: 'example',
+        caption: '将母星地面仓库中的小型货船全部部署上线',
+        code: `module.exports.loop = function () {
+  const home = Game.company.homePlanetId;
+  const count = Game.planets[home]?.groundStore?.RESOURCE_SHIP_SMALL ?? 0;
+  if (count > 0) {
+    Game.deployShip(home, RESOURCE_SHIP_SMALL, Math.min(count, 64));
+  }
+};`,
+      },
+      {
+        kind: 'links',
+        items: [
+          { label: 'Game.ships', id: 'Game.ships' },
+          { label: 'Ship.pack', id: 'Ship.pack' },
         ],
       },
     ],

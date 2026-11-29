@@ -136,12 +136,12 @@ export const MARKET_ENTRIES: DocEntry[] = [
     group: 'Game 接口',
     parent: 'Game.market',
     kind: '方法',
-    summary: '查询指定站点与物品的盘口买一、卖一、最新价及均线快照',
-    keywords: 'Game.market.quote 报价 行情 买一 卖一 ema vol50t',
+    summary: '查询指定站点与物品的盘口完整挂单（bids / asks）与汇总报价快照',
+    keywords: 'Game.market.quote 报价 行情 买一 卖一 bids asks 完整订单 ema vol50t',
     blocks: [
       {
         kind: 'prose',
-        text: '按站点与物品按需查询本 tick 的盘口汇总行情，包含买一价、卖一价、最近成交价、快慢指数均线以及近 50 tick 成交量。',
+        text: '按站点与物品按需查询本 tick 的盘口详情：除买一价、卖一价、最近成交价、快慢指数均线和近 50 tick 成交量外，还直接返回按价格排序的完整买单列表 `bids`（价降序）和卖单列表 `asks`（价升序），可直接配合 `Game.market.deal(order.id, amount)` 吃单。',
       },
       {
         kind: 'syntax',
@@ -170,7 +170,9 @@ export const MARKET_ENTRIES: DocEntry[] = [
         code: `module.exports.loop = function () {
   const q = Game.market.quote('ST:HUB', RESOURCE_STEEL);
   if (q && q.bestBid !== null && q.bestAsk !== null) {
-    console.log('买一:', q.bestBid, '卖一:', q.bestAsk, '价差:', q.bestAsk - q.bestBid);
+    console.log('买一:', q.bestBid, '卖一:', q.bestAsk, '卖单数:', q.asks.length);
+    const topAsk = q.asks[0];
+    if (topAsk) console.log('卖一挂单:', topAsk.id, topAsk.ownerId, 'x', topAsk.amount);
   }
 };`,
       },
