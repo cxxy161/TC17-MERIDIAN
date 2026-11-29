@@ -207,7 +207,7 @@ impl World {
                 prosperity: 0.85,
                 prosperity_window: pw,
                 treasury,
-                civic_output_per_capita: 0.40,
+                civic_output_per_capita: 0.80,
                 waste_backlog: 0,
                 bank: PlanetBank::new(pid, reserves),
                 total_developable_plots: total_plots,
@@ -501,7 +501,7 @@ impl World {
                 prosperity: (0.78 + d.habitability * 0.12).clamp(0.70, 0.92),
                 prosperity_window: pw,
                 treasury,
-                civic_output_per_capita: 0.40,
+                civic_output_per_capita: 0.80,
                 waste_backlog: 0,
                 bank: PlanetBank::new(&d.pid, reserves),
                 total_developable_plots: total_plots,
@@ -1021,8 +1021,8 @@ impl World {
                 continue;
             }
             let mut changed = false;
-            if p.civic_output_per_capita < 0.40 {
-                p.civic_output_per_capita = 0.40;
+            if p.civic_output_per_capita < 0.80 {
+                p.civic_output_per_capita = 0.80;
                 changed = true;
             }
             let min_cap = (p.city_count * 3000) as f64;
@@ -1032,6 +1032,21 @@ impl World {
             }
             if p.prosperity < 0.68 {
                 p.prosperity = 0.68;
+                changed = true;
+            }
+            let target_tier = if p.prosperity >= 1.90 {
+                5
+            } else if p.prosperity >= 1.50 {
+                4
+            } else if p.prosperity >= 1.15 {
+                3
+            } else if p.prosperity >= 0.85 {
+                2
+            } else {
+                1
+            };
+            if p.wealth_tier != target_tier {
+                p.wealth_tier = target_tier;
                 changed = true;
             }
             if changed {
@@ -1717,7 +1732,7 @@ impl World {
         let active_companies = self.companies.len() as f64;
         let civic_cpi = self.cpi.clamp(0.5, 3.0);
         let max_comfortable_money = to_money(
-            ((total_pop * 90.0 + active_companies * 12_000.0) * civic_cpi).max(300_000.0),
+            ((total_pop * 180.0 + active_companies * 12_000.0) * civic_cpi).max(400_000.0),
         ) as i128;
         let total_circ = self.total_currency_in_system();
 
@@ -1725,7 +1740,7 @@ impl World {
             let Some(p) = self.planets.get_mut(planet_id) else {
                 return HashMap::new();
             };
-            let treasury_floor = to_money((p.population * 20.0 * civic_cpi).max(30_000.0 * civic_cpi));
+            let treasury_floor = to_money((p.population * 40.0 * civic_cpi).max(60_000.0 * civic_cpi));
             if p.treasury < treasury_floor && total_circ < max_comfortable_money.saturating_mul(3) {
                 let normal_drip =
                     to_money(p.population * p.civic_output_per_capita * p.prosperity.max(0.5) * civic_cpi);
@@ -1871,8 +1886,9 @@ impl World {
             } else {
                 prev_bid.max(slow_p)
             };
+            let ramp_pct = if stock_have > 0 { 108 } else { 118 };
             let ramp_cap = calm_anchor
-                .saturating_mul(108)
+                .saturating_mul(ramp_pct)
                 .saturating_div(100)
                 .max(to_money(0.05 * self.cpi));
             let band_cap = price_band_max(self.reference_price_for(&sid, item));

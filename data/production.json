@@ -63,12 +63,12 @@
       "role": "factory_consume",
       "profession": "env_recycle",
       "demand_category": "env_support",
-      "wealth_tier": 1,
+      "wealth_tier": 2,
       "step_depth": 0,
       "volume": 0.1,
       "mass": 0.0,
-      "ref_price": 2.0,
-      "base_demand_per_1k": 3.6,
+      "ref_price": 1.5,
+      "base_demand_per_1k": 12.0,
       "tags": ["power"]
     },
     {
@@ -81,8 +81,8 @@
       "step_depth": 0,
       "volume": 1.0,
       "mass": 1.0,
-      "ref_price": 2.5,
-      "base_demand_per_1k": 6.0,
+      "ref_price": 2.0,
+      "base_demand_per_1k": 20.0,
       "tags": ["basic_survival"]
     },
     {
@@ -91,12 +91,12 @@
       "role": "planet_supply",
       "profession": "env_recycle",
       "demand_category": "env_support",
-      "wealth_tier": 1,
+      "wealth_tier": 2,
       "step_depth": 1,
       "volume": 0.8,
       "mass": 0.6,
-      "ref_price": 3.0,
-      "base_demand_per_1k": 5.4,
+      "ref_price": 4.0,
+      "base_demand_per_1k": 18.0,
       "tags": ["basic_survival"]
     },
     {
@@ -119,12 +119,12 @@
       "role": "planet_supply",
       "profession": "env_recycle",
       "demand_category": "env_support",
-      "wealth_tier": 1,
+      "wealth_tier": 3,
       "step_depth": 1,
       "volume": 0.1,
       "mass": 0.1,
       "ref_price": 6.0,
-      "base_demand_per_1k": 4.5,
+      "base_demand_per_1k": 15.0,
       "tags": ["waste_service"]
     },
     {
@@ -179,8 +179,8 @@
       "step_depth": 1,
       "volume": 1.0,
       "mass": 0.9,
-      "ref_price": 4.5,
-      "base_demand_per_1k": 6.6,
+      "ref_price": 7.5,
+      "base_demand_per_1k": 22.0,
       "tags": ["basic_survival"]
     },
     {
@@ -189,12 +189,12 @@
       "role": "planet_supply",
       "profession": "agri_bio",
       "demand_category": "daily_life",
-      "wealth_tier": 1,
+      "wealth_tier": 3,
       "step_depth": 2,
       "volume": 1.1,
       "mass": 1.1,
-      "ref_price": 14.0,
-      "base_demand_per_1k": 2.7,
+      "ref_price": 18.0,
+      "base_demand_per_1k": 9.0,
       "tags": ["tier1_plus"]
     },
     {
@@ -203,12 +203,12 @@
       "role": "planet_supply",
       "profession": "agri_bio",
       "demand_category": "daily_life",
-      "wealth_tier": 1,
+      "wealth_tier": 4,
       "step_depth": 3,
       "volume": 1.2,
       "mass": 0.7,
-      "ref_price": 22.0,
-      "base_demand_per_1k": 1.8,
+      "ref_price": 30.0,
+      "base_demand_per_1k": 6.0,
       "tags": ["tier1_plus"]
     },
     {
@@ -221,7 +221,7 @@
       "step_depth": 0,
       "volume": 1.5,
       "mass": 2.0,
-      "ref_price": 3.5,
+      "ref_price": 2.8,
       "base_demand_per_1k": 0.0,
       "tags": ["ore"]
     },
@@ -235,7 +235,7 @@
       "step_depth": 1,
       "volume": 1.8,
       "mass": 2.6,
-      "ref_price": 15.0,
+      "ref_price": 13.0,
       "base_demand_per_1k": 0.0,
       "tags": ["metal"]
     },
@@ -245,12 +245,12 @@
       "role": "factory_consume",
       "profession": "mining_ind",
       "demand_category": "infra_tools",
-      "wealth_tier": 1,
+      "wealth_tier": 5,
       "step_depth": 2,
       "volume": 2.2,
       "mass": 2.4,
-      "ref_price": 14.0,
-      "base_demand_per_1k": 2.4,
+      "ref_price": 18.0,
+      "base_demand_per_1k": 8.0,
       "tags": ["build"]
     },
     {
@@ -259,12 +259,12 @@
       "role": "planet_supply",
       "profession": "mining_ind",
       "demand_category": "infra_tools",
-      "wealth_tier": 1,
+      "wealth_tier": 4,
       "step_depth": 3,
       "volume": 1.2,
       "mass": 1.0,
-      "ref_price": 22.0,
-      "base_demand_per_1k": 1.5,
+      "ref_price": 28.0,
+      "base_demand_per_1k": 5.0,
       "tags": ["tier1_plus", "repair"]
     },
     {
@@ -418,7 +418,7 @@
       "power_cost": 2,
       "labor_cost": 4.0,
       "inputs": [],
-      "outputs": [{ "item": "water", "qty": 10 }],
+      "outputs": [{ "item": "water", "qty": 12 }],
       "enabled": true,
       "notes": "大宗基础水源"
     },
@@ -431,7 +431,7 @@
       "power_cost": 4,
       "labor_cost": 4.0,
       "inputs": [{ "item": "water", "qty": 4 }],
-      "outputs": [{ "item": "oxygen", "qty": 10 }],
+      "outputs": [{ "item": "oxygen", "qty": 12 }],
       "enabled": true,
       "notes": "简单高吞吐星球维生氧"
     },
@@ -488,7 +488,7 @@
       "power_cost": 2,
       "labor_cost": 6.0,
       "inputs": [{ "item": "water", "qty": 4 }],
-      "outputs": [{ "item": "bio_crop", "qty": 8 }],
+      "outputs": [{ "item": "bio_crop", "qty": 12 }],
       "enabled": true,
       "notes": "农业上游原料"
     },
@@ -510,11 +510,11 @@
       "name": "基础口粮压制",
       "building_id": "consumer_workshop",
       "tier": 1,
-      "cycle_ticks": 3,
+      "cycle_ticks": 2,
       "power_cost": 2,
       "labor_cost": 5.0,
-      "inputs": [{ "item": "bio_crop", "qty": 4 }, { "item": "water", "qty": 3 }],
-      "outputs": [{ "item": "rations", "qty": 10 }],
+      "inputs": [{ "item": "bio_crop", "qty": 4 }, { "item": "water", "qty": 2 }],
+      "outputs": [{ "item": "rations", "qty": 12 }],
       "enabled": true,
       "notes": "星球大宗刚需口粮"
     },
@@ -523,7 +523,7 @@
       "name": "营养饮料罐装",
       "building_id": "consumer_workshop",
       "tier": 1,
-      "cycle_ticks": 4,
+      "cycle_ticks": 3,
       "power_cost": 3,
       "labor_cost": 8.0,
       "inputs": [
@@ -531,7 +531,7 @@
         { "item": "water", "qty": 6 },
         { "item": "steel", "qty": 1 }
       ],
-      "outputs": [{ "item": "beverage", "qty": 8 }],
+      "outputs": [{ "item": "beverage", "qty": 12 }],
       "enabled": true,
       "notes": "跨职业吃重工金属罐装的进阶饮品"
     },
@@ -540,7 +540,7 @@
       "name": "基础衣物缝制",
       "building_id": "consumer_workshop",
       "tier": 1,
-      "cycle_ticks": 4,
+      "cycle_ticks": 3,
       "power_cost": 3,
       "labor_cost": 10.0,
       "inputs": [
@@ -548,7 +548,7 @@
         { "item": "water", "qty": 2 },
         { "item": "daily_goods", "qty": 1 }
       ],
-      "outputs": [{ "item": "clothing", "qty": 6 }],
+      "outputs": [{ "item": "clothing", "qty": 10 }],
       "enabled": true,
       "notes": "跨职业吃重工日用五金配件的进阶服装"
     },
@@ -570,11 +570,11 @@
       "name": "碳还原炼钢",
       "building_id": "mine_smelter",
       "tier": 1,
-      "cycle_ticks": 4,
+      "cycle_ticks": 3,
       "power_cost": 3,
       "labor_cost": 8.0,
       "inputs": [{ "item": "ore", "qty": 6 }, { "item": "bio_fiber", "qty": 3 }],
-      "outputs": [{ "item": "steel", "qty": 6 }],
+      "outputs": [{ "item": "steel", "qty": 8 }],
       "enabled": true,
       "notes": "跨职业向农业买生物纤维的高效省电炼钢"
     },
@@ -583,11 +583,11 @@
       "name": "纯电弧炉炼钢",
       "building_id": "mine_smelter",
       "tier": 1,
-      "cycle_ticks": 4,
-      "power_cost": 16,
+      "cycle_ticks": 3,
+      "power_cost": 12,
       "labor_cost": 8.0,
       "inputs": [{ "item": "ore", "qty": 6 }],
-      "outputs": [{ "item": "steel", "qty": 6 }],
+      "outputs": [{ "item": "steel", "qty": 8 }],
       "enabled": true,
       "notes": "不依赖纤维的抗断供替代炼钢"
     },
@@ -596,11 +596,11 @@
       "name": "结构建材浇筑",
       "building_id": "infra_factory",
       "tier": 1,
-      "cycle_ticks": 4,
+      "cycle_ticks": 3,
       "power_cost": 3,
       "labor_cost": 8.0,
       "inputs": [{ "item": "ore", "qty": 5 }, { "item": "steel", "qty": 3 }],
-      "outputs": [{ "item": "building_mat", "qty": 8 }],
+      "outputs": [{ "item": "building_mat", "qty": 10 }],
       "enabled": true,
       "notes": "建厂耗材与星球扩建刚需"
     },
@@ -609,11 +609,11 @@
       "name": "日用五金制造",
       "building_id": "infra_factory",
       "tier": 1,
-      "cycle_ticks": 4,
+      "cycle_ticks": 3,
       "power_cost": 3,
       "labor_cost": 10.0,
       "inputs": [{ "item": "steel", "qty": 3 }, { "item": "bio_fiber", "qty": 2 }],
-      "outputs": [{ "item": "daily_goods", "qty": 6 }],
+      "outputs": [{ "item": "daily_goods", "qty": 10 }],
       "enabled": true,
       "notes": "卖给城市，同时作制衣五金与修船耗材"
     },
@@ -622,7 +622,7 @@
       "name": "小货船建造",
       "building_id": "shipyard",
       "tier": 1,
-      "cycle_ticks": 10,
+      "cycle_ticks": 8,
       "power_cost": 12,
       "labor_cost": 30.0,
       "inputs": [
@@ -639,7 +639,7 @@
       "name": "中货船建造",
       "building_id": "shipyard",
       "tier": 1,
-      "cycle_ticks": 18,
+      "cycle_ticks": 14,
       "power_cost": 24,
       "labor_cost": 65.0,
       "inputs": [
@@ -656,7 +656,7 @@
       "name": "大货船建造",
       "building_id": "shipyard",
       "tier": 1,
-      "cycle_ticks": 28,
+      "cycle_ticks": 22,
       "power_cost": 42,
       "labor_cost": 140.0,
       "inputs": [

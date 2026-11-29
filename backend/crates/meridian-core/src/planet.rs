@@ -478,7 +478,7 @@ impl Planet {
         }
         if self.population >= self.city_capacity * 0.82 && catalog.items.contains_key("building_mat") {
             let e = demands.entry("building_mat".to_string()).or_insert(0);
-            *e += (self.city_level * 6).max(6);
+            *e += (self.city_level * 10).max(10);
         }
         demands
     }
@@ -521,35 +521,37 @@ impl Planet {
         }
         let win_sat = self.prosperity_window.iter().sum::<f64>() / self.prosperity_window.len().max(1) as f64;
 
-        let delta = if win_sat > 0.65 {
-            ((win_sat - 0.65) * 0.015).min(0.004)
-        } else if win_sat < 0.48 {
-            ((win_sat - 0.48) * 0.003).max(-0.0008)
+        let delta = if win_sat >= 0.75 {
+            ((win_sat - 0.75) * 0.016 + 0.002).min(0.005)
+        } else if win_sat >= 0.45 {
+            ((win_sat - 0.45) * 0.008).max(0.0005)
+        } else if win_sat < 0.28 {
+            ((win_sat - 0.28) * 0.002).max(-0.0005)
         } else {
             0.0
         };
         self.prosperity = (self.prosperity + delta).clamp(0.30, 5.0);
 
         // 5-tier wealth graduation with gentle hysteresis (never locks below Tier 1)
-        let target_tier = if self.prosperity >= 3.0 {
+        let target_tier = if self.prosperity >= 1.90 {
             5
-        } else if self.prosperity >= 2.2 {
+        } else if self.prosperity >= 1.50 {
             4
-        } else if self.prosperity >= 1.6 {
-            3
         } else if self.prosperity >= 1.15 {
+            3
+        } else if self.prosperity >= 0.85 {
             2
         } else {
             1
         };
         if target_tier > self.wealth_tier {
             self.wealth_tier = self.wealth_tier.saturating_add(1).min(5);
-        } else if target_tier < self.wealth_tier && self.prosperity < (target_tier as f64 * 0.55) {
+        } else if target_tier < self.wealth_tier && self.prosperity < (target_tier as f64 * 0.45) {
             self.wealth_tier = self.wealth_tier.saturating_sub(1).max(1);
         }
 
         // City capacity vertical upgrade: requires full upgrade material demand (scaling with level)
-        let mat_req = (self.city_level * 6).max(6);
+        let mat_req = (self.city_level * 10).max(10);
         let mat_bought = *self.bought_this_tick.get("building_mat").unwrap_or(&0);
         if self.city_level < 20
             && self.prosperity_window.len() >= 30
@@ -561,11 +563,11 @@ impl Planet {
         }
 
         if self.prosperity_window.len() >= 30 {
-            if self.prosperity > 0.65 {
-                let growth_driver = (self.prosperity - 0.58).min(1.5);
-                let grown = self.population * (1.0 + 0.0012 * growth_driver);
+            if self.prosperity > 0.50 {
+                let growth_driver = (self.prosperity - 0.45).min(1.5);
+                let grown = self.population * (1.0 + 0.0005 * growth_driver);
                 self.population = grown.min(self.city_capacity);
-            } else if self.prosperity < 0.45 {
+            } else if self.prosperity < 0.35 {
                 self.population = (self.population * 0.99994).max(500.0);
             }
         }
