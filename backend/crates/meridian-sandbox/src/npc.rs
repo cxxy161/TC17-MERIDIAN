@@ -694,6 +694,7 @@ pub fn decide_npc_intents_with_memory(
             let mut out_stock_ratio = 0.0;
             let mut all_outputs_glutted = !r.outputs.is_empty();
             let mut total_out_units = 0.0;
+            let mut unmet_survival_shortage = false;
 
             for out in &r.outputs {
                 let mut p = est_output_value(&b_sid, &out.item);
@@ -705,6 +706,21 @@ pub fn decide_npc_intents_with_memory(
                 let has_bid = has_active_market_bid(&b_sid, &out.item);
                 let is_fuel_low =
                     Some(out.item.as_str()) == fuel_item && company_fuel < 24;
+
+                let is_essential = catalog
+                    .items
+                    .get(&out.item)
+                    .is_some_and(|it| it.has_tag("basic_survival") || it.has_tag("power"));
+                let no_local_ask = snap
+                    .quotes
+                    .get(&b_sid)
+                    .and_then(|m| m.get(&out.item))
+                    .and_then(|q| q.best_ask)
+                    .is_none();
+                if is_essential && (no_local_ask || has_bid) && (local_have as f64) < sat_thresh * 0.5 {
+                    unmet_survival_shortage = true;
+                    p *= 1.45;
+                }
 
                 if !(is_fuel_low || (has_bid && (local_have as f64) < hard_glut_cap))
                     && (tot_have as f64) >= hard_glut_cap
@@ -747,6 +763,9 @@ pub fn decide_npc_intents_with_memory(
             if missing_inputs > 0 {
                 score -= 4.0 * (missing_inputs as f64);
             }
+            if unmet_survival_shortage && missing_inputs == 0 {
+                score += 1.5;
+            }
             if all_outputs_glutted {
                 score -= 6.0;
             }
@@ -770,7 +789,8 @@ pub fn decide_npc_intents_with_memory(
 
         let chosen_rid = best_rid.unwrap_or(bld.recipe_id.as_str());
         let act_score = dot(&genome.active_w, &[best_margin, scale_cash, 1.0]);
-        let want_active = !best_all_glutted && act_score > 0.0 && best_margin > -0.10;
+        let want_active =
+            !best_all_glutted && ((act_score > 0.0 && best_margin > -0.10) || best_margin > 0.05);
 
         // Track chronic unprofitability / glut for active industry switching
         let loss_count = {
@@ -1507,6 +1527,22 @@ pub fn decide_npc_intents_with_memory(
             });
             mem.order_cooldown_tick.insert(key, snap.tick);
             active_orders_left -= 1;
+        }
+    }
+
+    // Deploy idle ship hulls sitting in home ground_store when company has < 2 vessels
+    if snap.company.ships.len() < 2 && intents.len() < MAX_INTENTS_PER_TICK {
+        if let Some(hg) = snap.planets.get(home_pid).map(|p| &p.ground_store) {
+            for ship_item in ["ship_large", "ship_medium", "ship_small"] {
+                if hg.get(ship_item).copied().unwrap_or(0) > 0 {
+                    intents.push(Intent::DeployShip {
+                        location: home_pid.clone(),
+                        ship_type: ship_item.to_string(),
+                        qty: 1,
+                    });
+                    break;
+                }
+            }
         }
     }
 

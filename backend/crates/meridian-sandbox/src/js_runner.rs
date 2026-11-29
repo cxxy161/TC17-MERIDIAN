@@ -454,6 +454,8 @@ struct JsQuote<'a> {
     ema_fast: f64,
     ema_slow: f64,
     vol50t: u64,
+    bids: Vec<JsOrder<'a>>,
+    asks: Vec<JsOrder<'a>>,
 }
 
 #[derive(Serialize)]
@@ -1188,12 +1190,73 @@ fn install_host_bindings<'js>(
         )?;
     }
     {
+        globals.set(
+            "__meridian_compile_module",
+            Function::new(
+                ctx.clone(),
+                |ctx: rquickjs::Ctx<'_>, mod_name: String, src: String| -> rquickjs::Result<()> {
+                    let clean_name = mod_name.trim().trim_start_matches("./");
+                    let filename = if clean_name.ends_with(".js") {
+                        clean_name.to_string()
+                    } else {
+                        format!("{clean_name}.js")
+                    };
+                    // Keep user code starting on line 1 with zero line-number offset
+                    let wrapped = format!("(function(exports, require, module) {{{src}\n}})");
+                    let Ok(c_src) = std::ffi::CString::new(wrapped) else {
+                        return Err(rquickjs::Error::new_from_js_message("source", "string", "module contains null byte"));
+                    };
+                    let Ok(c_file) = std::ffi::CString::new(filename) else {
+                        return Err(rquickjs::Error::new_from_js_message("filename", "string", "filename contains null byte"));
+                    };
+                    let ctx_ptr = ctx.as_raw().as_ptr();
+                    let raw = unsafe {
+                        rquickjs::qjs::JS_Eval(
+                            ctx_ptr,
+                            c_src.as_ptr(),
+                            c_src.as_bytes().len() as _,
+                            c_file.as_ptr(),
+                            rquickjs::qjs::JS_EVAL_TYPE_GLOBAL as i32,
+                        )
+                    };
+                    if unsafe { rquickjs::qjs::JS_IsException(raw) } {
+                        return Err(rquickjs::Error::Exception);
+                    }
+                    unsafe {
+                        let g = rquickjs::qjs::JS_GetGlobalObject(ctx_ptr);
+                        rquickjs::qjs::JS_SetPropertyStr(
+                            ctx_ptr,
+                            g,
+                            c"__meridian_compiled_mod".as_ptr(),
+                            raw,
+                        );
+                        rquickjs::qjs::JS_FreeValue(ctx_ptr, g);
+                    }
+                    Ok(())
+                },
+            )?,
+        )?;
+    }
+    {
         let h = Arc::clone(&host);
         globals.set(
             "__meridian_quote",
             Function::new(ctx.clone(), move |sid: String, item: String| -> Option<String> {
                 let tick = h.tick.lock().unwrap();
                 let q = tick.snapshot.quotes.get(&sid)?.get(&item)?;
+                let mut bids: Vec<JsOrder<'_>> = Vec::new();
+                let mut asks: Vec<JsOrder<'_>> = Vec::new();
+                for o in tick.snapshot.orders.iter() {
+                    if o.station_id == sid && o.item_id == item {
+                        if o.side == OrderSide::Buy {
+                            bids.push(to_js_order(o));
+                        } else {
+                            asks.push(to_js_order(o));
+                        }
+                    }
+                }
+                bids.sort_by(|a, b| b.price.total_cmp(&a.price).then_with(|| a.created.cmp(&b.created)));
+                asks.sort_by(|a, b| a.price.total_cmp(&b.price).then_with(|| a.created.cmp(&b.created)));
                 let j = JsQuote {
                     station_id: &q.station_id,
                     resource_type: &q.item_id,
@@ -1203,6 +1266,8 @@ fn install_host_bindings<'js>(
                     ema_fast: from_money(q.ema_fast),
                     ema_slow: from_money(q.ema_slow),
                     vol50t: q.vol_50t,
+                    bids,
+                    asks,
                 };
                 serde_json::to_string(&j).ok()
             })?,
@@ -1563,6 +1628,9 @@ fn install_host_bindings<'js>(
                         return ERR_NOT_ENOUGH_RESOURCES;
                     }
                     for (it, &q) in &clean_map {
+                        if tick.catalog.is_instant_item(it) {
+                            return ERR_INVALID_ARGS;
+                        }
                         if it == &fuel_item {
                             continue;
                         }
@@ -1653,6 +1721,84 @@ fn install_host_bindings<'js>(
     {
         let h = Arc::clone(&host);
         globals.set(
+            "__meridian_deploy_ship",
+            Function::new(ctx.clone(), move |location: String, ship_type: String, qty: u32| -> i32 {
+                if !matches!(ship_type.as_str(), "ship_small" | "ship_medium" | "ship_large") {
+                    return ERR_INVALID_ARGS;
+                }
+                if qty == 0 || qty > 64 {
+                    return ERR_INVALID_ARGS;
+                }
+                let tick = h.tick.lock().unwrap();
+                let mut guard = h.mutable.lock().unwrap();
+                let is_st = location.starts_with("ST:");
+                if is_st {
+                    if !tick.snapshot.quotes.contains_key(&location) {
+                        return ERR_NOT_FOUND;
+                    }
+                } else if !tick.snapshot.planets.contains_key(&location) {
+                    return ERR_NOT_FOUND;
+                }
+                let have = if is_st {
+                    guard.shadow.available_station_qty(&tick.snapshot, &location, &ship_type)
+                } else {
+                    guard.shadow.available_ground_qty(&tick.snapshot, &location, &ship_type)
+                };
+                if have < qty {
+                    return ERR_NOT_ENOUGH_RESOURCES;
+                }
+                let code = HostState::push_intent_locked(
+                    &mut guard,
+                    Intent::DeployShip {
+                        location: location.clone(),
+                        ship_type: ship_type.clone(),
+                        qty,
+                    },
+                );
+                if code == OK {
+                    if is_st {
+                        guard.shadow.spend_station_qty(&location, &ship_type, qty);
+                    } else {
+                        guard.shadow.spend_ground_qty(&location, &ship_type, qty);
+                    }
+                }
+                code
+            })?,
+        )?;
+    }
+    {
+        let h = Arc::clone(&host);
+        globals.set(
+            "__meridian_pack_ship",
+            Function::new(ctx.clone(), move |sid_str: String| -> i32 {
+                let Ok(sid) = sid_str.parse::<ShipId>() else {
+                    return ERR_INVALID_ARGS;
+                };
+                let tick = h.tick.lock().unwrap();
+                let mut guard = h.mutable.lock().unwrap();
+                let Some(ship) = tick.snapshot.company.ships.iter().find(|s| s.id == sid) else {
+                    return ERR_NOT_OWNER;
+                };
+                if ship.is_busy || guard.shadow.busy_ships.contains(&sid) {
+                    return ERR_BUSY;
+                }
+                if ship.cargo.values().any(|&q| q > 0) {
+                    return ERR_INVALID_TARGET;
+                }
+                if ship.durability < 99.9 && !guard.shadow.repaired_ships.contains(&sid) {
+                    return ERR_INVALID_TARGET;
+                }
+                let code = HostState::push_intent_locked(&mut guard, Intent::PackShip { ship_id: sid });
+                if code == OK {
+                    guard.shadow.busy_ships.insert(sid);
+                }
+                code
+            })?,
+        )?;
+    }
+    {
+        let h = Arc::clone(&host);
+        globals.set(
             "__meridian_create_order",
             Function::new(
                 ctx.clone(),
@@ -1676,6 +1822,13 @@ fn install_host_bindings<'js>(
                     let tick = h.tick.lock().unwrap();
                     let mut guard = h.mutable.lock().unwrap();
                     if !tick.catalog.items.contains_key(&item_id) || !tick.snapshot.quotes.contains_key(&station_id) {
+                        return ERR_INVALID_TARGET;
+                    }
+                    if tick.catalog.is_instant_item(&item_id)
+                        && !station_id
+                            .strip_prefix("ST:")
+                            .is_some_and(|pid| tick.snapshot.planets.contains_key(pid))
+                    {
                         return ERR_INVALID_TARGET;
                     }
                     let ref_price = ref_price_in_snapshot(&tick.snapshot, &tick.catalog, &station_id, &item_id);

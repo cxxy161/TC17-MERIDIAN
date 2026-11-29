@@ -43,6 +43,7 @@ export const OrderBookPanel: React.FC<PaneProps> = ({ params, setParams, openTem
   const [qtyStr, setQtyStr] = useState('');
   const [dealQtyStr, setDealQtyStr] = useState('10');
   const [confirmOrder, setConfirmOrder] = useState(false);
+  const [dealNote, setDealNote] = useState<string | null>(null);
 
   useEffect(() => {
     if (!stationId || !itemId || !itemExists) return undefined;
@@ -153,6 +154,8 @@ export const OrderBookPanel: React.FC<PaneProps> = ({ params, setParams, openTem
     const parsed = Math.floor(Number(dealQtyStr));
     const amount = useAll ? maxQty : Math.min(maxQty, Number.isFinite(parsed) && parsed > 0 ? parsed : 0);
     if (amount <= 0) return;
+    setDealNote(`已提交吃单 #${orderId} × ${amount}，等待回合结算…`);
+    window.setTimeout(() => setDealNote(null), 2500);
     void sendIntent({ DealOrder: { order_id: orderId, amount } });
   };
 
@@ -554,8 +557,11 @@ export const OrderBookPanel: React.FC<PaneProps> = ({ params, setParams, openTem
 
         {!READ_ONLY_OBSERVATION_MODE && (bidOrders.length > 0 || askOrders.length > 0) && (
           <div>
-            <div className="flex items-center justify-between gap-2 mb-1">
-              <span className="text-[10px] text-slate-400">盘口对手挂单（直接吃单 DealOrder）</span>
+            <div className="flex items-center justify-between gap-2 mb-1 flex-wrap">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="text-[10px] text-slate-400">盘口对手挂单（直接吃单 DealOrder）</span>
+                {dealNote && <span className="text-[10px] text-sky-300 truncate">{dealNote}</span>}
+              </div>
               <div className="flex items-center gap-1 text-[10px]">
                 <span className="text-slate-500">吃单数量</span>
                 <input

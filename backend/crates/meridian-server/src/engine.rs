@@ -224,6 +224,13 @@ impl GameEngine {
 
         if let Some(mut restored_world) = store.load_world()? {
             restored_world.catalog = catalog;
+            let migrated_instant = restored_world.migrate_instant_station_inventory();
+            if migrated_instant > 0 {
+                tracing::info!(
+                    migrated_instant,
+                    "已将历史滞留轨道站的瞬时物品（电力/排污凭证）无损归还星球地面库存"
+                );
+            }
             let bundles = store.load_all_player_bundles()?;
             let memories = store.load_all_player_memories()?;
             let genomes = store.load_all_npc_genomes()?;

@@ -4,6 +4,7 @@ import type { PaneProps } from '../layout/paneRegistry';
 import { useCatalogIndex, useWorldIndex } from '../entities/hooks';
 import { SearchSelect, type PickerFacet, type PickerOption } from '../components/SearchSelect';
 import { VirtualList } from '../components/VirtualList';
+import { useGameStore } from '../store/useGameStore';
 import { isCoarsePointer } from '../utils/useDragPointer';
 
 /** Shared column template so the sticky header and every virtualized row stay pixel-aligned. */
@@ -39,6 +40,7 @@ function fmtNum(n: number): string {
 export const CargoPanel: React.FC<PaneProps> = ({ params, setParams, openTemp }) => {
   const catalog = useCatalogIndex();
   const world = useWorldIndex();
+  const sendIntent = useGameStore((s) => s.sendIntent);
 
   const locationId = params.locationId;
   const [query, setQuery] = useState('');
@@ -279,7 +281,26 @@ export const CargoPanel: React.FC<PaneProps> = ({ params, setParams, openTemp })
                       }`}
                       title="在新窗口打开物品详情"
                     >
-                      <span className="truncate text-slate-100">{r.name}</span>
+                      <span className="truncate text-slate-100 flex items-center gap-1.5 min-w-0">
+                        <span className="truncate">{r.name}</span>
+                        {r.qty > 0 &&
+                          locationId &&
+                          (r.id === 'ship_small' || r.id === 'ship_medium' || r.id === 'ship_large') && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void sendIntent({
+                                  DeployShip: { location: locationId, ship_type: r.id, qty: 1 },
+                                });
+                              }}
+                              title="将 1 艘仓库船体部署为可用飞船"
+                              className="pill-btn py-0 px-1.5 text-[9px] text-emerald-300 border-emerald-500/40 shrink-0"
+                            >
+                              部署启用
+                            </button>
+                          )}
+                      </span>
                       <span className={`text-right mono ${r.qty > 0 ? 'text-emerald-300' : 'text-slate-600'}`}>
                         {r.qty}
                       </span>

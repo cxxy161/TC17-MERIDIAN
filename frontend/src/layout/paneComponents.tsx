@@ -22,6 +22,7 @@ import { CompanyPanel } from '../panels/CompanyPanel';
 import { ScriptIdePanel } from '../panels/ScriptIdePanel';
 import { ConsolePanel } from '../panels/ConsolePanel';
 import { ApiDocsPanel } from '../panels/ApiDocsPanel';
+import { ChangelogPanel } from '../panels/ChangelogPanel';
 import { FileExplorerPanel } from '../panels/FileExplorerPanel';
 import { MemoryPanel } from '../panels/MemoryPanel';
 import { SettingsPanel } from '../panels/SettingsPanel';
@@ -48,6 +49,7 @@ const PANEL_COMPONENTS: Record<PaneKind, React.FC<PaneProps>> = {
   memory: MemoryPanel,
   console: ConsolePanel,
   apidocs: ApiDocsPanel,
+  changelog: ChangelogPanel,
   settings: SettingsPanel,
 };
 

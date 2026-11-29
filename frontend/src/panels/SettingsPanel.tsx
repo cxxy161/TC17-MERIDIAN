@@ -2,18 +2,22 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
+  HelpCircle,
   KeyRound,
   Loader2,
   LogOut,
   Monitor,
   RefreshCw,
   SlidersHorizontal,
+  Sparkles,
   User,
   type LucideIcon,
 } from 'lucide-react';
 import { ApiError, accountApi, type AccountInfo } from '../api/client';
 import type { PaneProps } from '../layout/paneRegistry';
+import { useGameStore } from '../store/useGameStore';
 import { useSessionStore } from '../store/useSessionStore';
+import { LATEST_CHANGELOG_VERSION } from '../data/changelog';
 import {
   UI_SCALE_DEFAULT,
   UI_SCALE_MAX,
@@ -220,10 +224,11 @@ const FieldErrorLine: React.FC<{ text?: string | null }> = ({ text }) =>
 
 /* ------------------------------------------------------------ SettingsPanel */
 
-export const SettingsPanel: React.FC<PaneProps> = () => {
+export const SettingsPanel: React.FC<PaneProps> = ({ openTemp }) => {
   const user = useSessionStore((s) => s.user);
   const setUser = useSessionStore((s) => s.setUser);
   const logout = useSessionStore((s) => s.logout);
+  const openTutorial = useGameStore((s) => s.openTutorial);
 
   const [tab, setTab] = useState<Tab>('account');
   const [account, setAccount] = useState<AccountInfo | null>(null);
@@ -832,6 +837,34 @@ export const SettingsPanel: React.FC<PaneProps> = () => {
           </div>
           <div className="text-[10px] text-slate-500">
             范围：{Math.round(UI_SCALE_MIN * 100)}% ~ {Math.round(UI_SCALE_MAX * 100)}%，默认 100%。
+          </div>
+        </section>
+
+        <section className="space-y-2 border-t border-slate-700/50 pt-3">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-[12px] font-semibold text-slate-100">更新日志与新手引导</h3>
+            <span className="mono text-[10px] text-slate-400">v{LATEST_CHANGELOG_VERSION}</span>
+          </div>
+          <p className="text-[11px] text-slate-400">
+            以独立悬浮窗口查看各版本更新详情（前端、API 与后端修复）或重新打开交互式新手引导。
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => openTemp('changelog')}
+              className={SMALL_BTN}
+            >
+              <Sparkles size={11} className="text-sky-300" />
+              更新日志与历史
+            </button>
+            <button
+              type="button"
+              onClick={() => openTutorial()}
+              className={SMALL_BTN}
+            >
+              <HelpCircle size={11} className="text-emerald-300" />
+              新手引导教程
+            </button>
           </div>
         </section>
       </div>

@@ -9,7 +9,6 @@ import {
   Compass,
   Factory,
   Globe2,
-  HelpCircle,
   Landmark,
   Layers,
   Monitor,
@@ -28,6 +27,7 @@ import {
 } from 'lucide-react';
 import { useGameStore } from '../store/useGameStore';
 import { useSessionStore } from '../store/useSessionStore';
+import { getLastSeenChangelogVersion, LATEST_CHANGELOG_VERSION } from '../data/changelog';
 import { PORTRAIT_MEDIA_QUERY, useIsPortrait } from '../utils/useViewportMode';
 import { accountApi } from '../api/client';
 import { moneyToCredits } from '../types/meridian';
@@ -163,7 +163,6 @@ export const DesktopShell: React.FC = () => {
   const actionNotices = useGameStore((s) => s.actionNotices);
   const dismissActionNotice = useGameStore((s) => s.dismissActionNotice);
   const tutorialHighlight = useGameStore((s) => s.tutorialHighlight);
-  const openTutorial = useGameStore((s) => s.openTutorial);
   const touchFocus = useGameStore((s) => s.touchFocus);
   const catalog = useCatalogIndex();
   const world = useWorldIndex();
@@ -316,6 +315,17 @@ export const DesktopShell: React.FC = () => {
   useEffect(() => {
     void init();
   }, [init]);
+
+  const changelogCheckedRef = useRef(false);
+  useEffect(() => {
+    if (changelogCheckedRef.current) return;
+    if (!sessionUser) return;
+    changelogCheckedRef.current = true;
+    if (getLastSeenChangelogVersion() !== LATEST_CHANGELOG_VERSION) {
+      openTemp('changelog');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionUser]);
 
   // Fill preset panes with real entities once the world is available, instead of shipping
   // "P2"/"steel" constants that stop existing the moment the world grows.
@@ -753,19 +763,8 @@ export const DesktopShell: React.FC = () => {
                 <span className="hidden sm:inline font-sans">搜索</span>
               </button>
               <button
-                onClick={() => {
-                  bringTutorialToFront();
-                  openTutorial();
-                }}
-                className="h-7 px-2 sm:px-2.5 rounded-[2px] border border-slate-700/80 bg-[#232a36] text-[11px] text-slate-200 hover:border-sky-400/50 hover:text-sky-100 inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
-                title="打开新手引导教程"
-              >
-                <HelpCircle className="w-3.5 h-3.5 text-sky-400/85 shrink-0" />
-                <span className="hidden sm:inline font-sans">引导</span>
-              </button>
-              <button
                 onClick={() => openTemp('settings')}
-                title="个人设置"
+                title="个人设置（含显示缩放、更新日志与引导）"
                 className="h-7 px-2 sm:px-2.5 rounded-[2px] border border-slate-700/70 bg-[#232a36]/80 text-[11px] text-slate-200 hover:border-sky-400/50 hover:text-sky-100 inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
               >
                 <User className="w-3.5 h-3.5 text-slate-400 shrink-0" />

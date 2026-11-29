@@ -109,7 +109,9 @@
     const mod = { exports: {} };
     moduleCache[key] = mod;
     try {
-      const fn = new Function("exports", "require", "module", src);
+      global.__meridian_compile_module(key, src);
+      const fn = global.__meridian_compiled_mod;
+      delete global.__meridian_compiled_mod;
       fn(mod.exports, requireFn, mod);
     } catch (err) {
       delete moduleCache[key];
@@ -553,6 +555,9 @@
         repair() {
           return global.__meridian_repair_ship(s.id);
         },
+        pack() {
+          return global.__meridian_pack_ship(s.id);
+        },
       });
     }
 
@@ -621,6 +626,14 @@
       market: marketApi,
       bank: bankApi,
       getObjectById: getObjectByIdFn,
+      deployShip(location, shipType, qty) {
+        if (typeof location !== "string" || typeof shipType !== "string") {
+          return CONSTANTS.ERR_INVALID_ARGS;
+        }
+        const n = qty === undefined ? 1 : Math.floor(Number(qty));
+        if (!Number.isFinite(n) || n <= 0) return CONSTANTS.ERR_INVALID_ARGS;
+        return global.__meridian_deploy_ship(location, shipType, n);
+      },
     });
   };
 

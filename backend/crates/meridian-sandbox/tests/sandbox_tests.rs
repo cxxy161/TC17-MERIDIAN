@@ -24,6 +24,7 @@ fn test_player_script_api_multimodule_memory_store_and_intents() {
     world
         .spawn_company("p_js", "Alpha JS", true, "mining_ind", "P1", 10_000.0)
         .expect("spawn player");
+    world.companies.get_mut("p_js").unwrap().add_ground_qty("P1", "ore", 20);
 
     let bundle = PlayerScriptBundle::single_main(
         r#"
@@ -79,9 +80,9 @@ fn test_player_script_api_multimodule_memory_store_and_intents() {
             const codes = [];
             const ships = Object.values(Game.ships);
             if (ships.length > 0 && !ships[0].isBusy && ships[0].location === 'P1') {
-                codes.push(ships[0].dispatch('ST:P1', { power: 5 }));
+                codes.push(ships[0].dispatch('ST:P1', { ore: 5 }));
                 // Second dispatch in the same tick must be caught by shadow state -> ERR_BUSY (-4)
-                codes.push(ships[0].dispatch('ST:P2', { power: 1 }));
+                codes.push(ships[0].dispatch('ST:P2', { ore: 1 }));
             }
             // Invalid recipe returns ERR_NOT_FOUND (-5)
             const blds = Object.values(Game.buildings);
@@ -675,5 +676,78 @@ fn test_cpu_bucket_burst_cap_and_refill() {
         out_refill.cpu_bucket_ms <= 40.0,
         "bucket must never exceed 5x limit (40.0), got {}",
         out_refill.cpu_bucket_ms
+    );
+}
+
+#[test]
+fn test_quote_returns_orders_and_errors_include_module_filename_and_line() {
+    let catalog = load_catalog();
+    let mut world = World::new_standard(catalog);
+    world
+        .spawn_company("p_q", "Quote Corp", true, "mining_ind", "P1", 10_000.0)
+        .unwrap();
+    world
+        .spawn_company("p_seller", "Seller Corp", false, "mining_ind", "P1", 10_000.0)
+        .unwrap();
+    world.companies.get_mut("p_seller").unwrap().add_station_qty("ST:P1", "ore", 25);
+    world.step_tick(vec![(
+        "p_seller".to_string(),
+        vec![meridian_core::Intent::CreateOrder {
+            station_id: "ST:P1".to_string(),
+            side: meridian_core::OrderSide::Sell,
+            item_id: "ore".to_string(),
+            qty: 10,
+            price: meridian_core::to_money(4.2),
+        }],
+    )]);
+
+    let mut runner = SimulationRunner::new(PlayerRunConfig {
+        cpu_limit_ms: 20,
+        ..Default::default()
+    });
+    let mut mods = std::collections::BTreeMap::new();
+    mods.insert(
+        "main".to_string(),
+        r#"const helper = require('helper');
+module.exports.loop = function () {
+  const q = Game.market.quote('ST:P1', 'ore');
+  Memory.askCount = q.asks.length;
+  Memory.firstAskPrice = q.asks[0].price;
+  Memory.firstAskOwner = q.asks[0].ownerId;
+};"#
+        .to_string(),
+    );
+    mods.insert(
+        "helper".to_string(),
+        "// line 1\n// line 2\nexports.fail = function () {\n  throw new Error('boom-here');\n};\n"
+            .to_string(),
+    );
+    runner.set_player_script("p_q", PlayerScriptBundle { modules: mods });
+    runner.step_world(&mut world);
+    let out = &runner.last_player_outputs["p_q"];
+    assert!(out.error.is_none(), "{:?}", out.error);
+    let m: serde_json::Value = serde_json::from_str(&out.memory_json).unwrap();
+    assert_eq!(m["askCount"], 1);
+    assert_eq!(m["firstAskPrice"], 4.2);
+    assert_eq!(m["firstAskOwner"], "p_seller");
+
+    // Verify thrown error inside helper.js reports exact filename and line number
+    let mut mods_err = std::collections::BTreeMap::new();
+    mods_err.insert(
+        "main".to_string(),
+        "const helper = require('helper');\nmodule.exports.loop = function () {\n  helper.fail();\n};"
+            .to_string(),
+    );
+    mods_err.insert(
+        "helper".to_string(),
+        "// line 1\n// line 2\nexports.fail = function () {\n  throw new Error('boom-here');\n};\n"
+            .to_string(),
+    );
+    runner.set_player_script("p_q", PlayerScriptBundle { modules: mods_err });
+    runner.step_world(&mut world);
+    let err_txt = runner.last_player_outputs["p_q"].error.as_deref().unwrap_or("");
+    assert!(
+        err_txt.contains("helper.js:4"),
+        "expected error stack to contain helper.js:4, got:\n{err_txt}"
     );
 }

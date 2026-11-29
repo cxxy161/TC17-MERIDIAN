@@ -183,6 +183,14 @@ pub enum Intent {
     RepairShip {
         ship_id: ShipId,
     },
+    DeployShip {
+        location: LocationId,
+        ship_type: ItemId,
+        qty: u32,
+    },
+    PackShip {
+        ship_id: ShipId,
+    },
     BankOp {
         planet_id: PlanetId,
         op: BankOpKind,

@@ -219,6 +219,7 @@ impl World {
                 last_bought: HashMap::new(),
                 bought_this_tick: HashMap::new(),
                 prev_bids: HashMap::new(),
+                city_stock: HashMap::new(),
             };
             pl_obj.build_surface_tiles(&catalog);
             planets.insert(pid.to_string(), pl_obj);
@@ -512,6 +513,7 @@ impl World {
                 last_bought: HashMap::new(),
                 bought_this_tick: HashMap::new(),
                 prev_bids: HashMap::new(),
+                city_stock: HashMap::new(),
             };
             pl_obj.build_surface_tiles(&catalog);
             planets.insert(d.pid.clone(), pl_obj);
@@ -974,6 +976,70 @@ impl World {
         self.catalog.is_instant_item(item_id)
     }
 
+    /// Move any legacy/trapped instant items (`power`, `disposal_cert`) from planetary orbital
+    /// station inventories (`ST:<planet_id>`) back to the corresponding planet `ground_inv`.
+    pub fn migrate_instant_station_inventory(&mut self) -> u32 {
+        let mut moved_total = 0u32;
+        let instant_items: Vec<String> = self
+            .catalog
+            .items
+            .keys()
+            .filter(|id| self.catalog.is_instant_item(id))
+            .cloned()
+            .collect();
+        if instant_items.is_empty() {
+            return 0;
+        }
+        let planet_ids: std::collections::HashSet<String> = self.planets.keys().cloned().collect();
+        for comp in self.companies.values_mut() {
+            let station_keys: Vec<String> = comp.station_inv.keys().cloned().collect();
+            for sid in station_keys {
+                let Some(pid) = sid.strip_prefix("ST:") else {
+                    continue;
+                };
+                if !planet_ids.contains(pid) {
+                    continue;
+                }
+                for item_id in &instant_items {
+                    let qty = comp.station_qty(&sid, item_id);
+                    if qty > 0 {
+                        comp.add_station_qty(&sid, item_id, -(qty as i64));
+                        comp.add_ground_qty(pid, item_id, qty as i64);
+                        moved_total = moved_total.saturating_add(qty);
+                    }
+                }
+            }
+        }
+        moved_total
+    }
+
+    fn refund_sell_order_inventory(
+        &mut self,
+        company_id: &str,
+        station_id: &str,
+        item_id: &str,
+        qty: u32,
+    ) {
+        if qty == 0 {
+            return;
+        }
+        let instant_planet = if self.is_instant_item(item_id) {
+            station_id
+                .strip_prefix("ST:")
+                .filter(|pid| self.planets.contains_key(*pid))
+                .map(|pid| pid.to_string())
+        } else {
+            None
+        };
+        if let Some(comp) = self.companies.get_mut(company_id) {
+            if let Some(pid) = instant_planet {
+                comp.add_ground_qty(&pid, item_id, qty as i64);
+            } else {
+                comp.add_station_qty(station_id, item_id, qty as i64);
+            }
+        }
+    }
+
     /// Unit-price reference for a book: last trade price on that station, else catalog ref price
     /// (with a 1-credit floor). Used to bound admissible limit prices and reject minting exploits.
     fn reference_price_for(&self, station_id: &str, item_id: &str) -> Money {
@@ -1107,6 +1173,11 @@ impl World {
                 format!("ship:{ship_id}->{to}"),
             ),
             Intent::RepairShip { ship_id } => ("repair", format!("ship:{ship_id}")),
+            Intent::DeployShip { location, ship_type, qty } => (
+                "deployShip",
+                format!("{ship_type}@{location} x{qty}"),
+            ),
+            Intent::PackShip { ship_id } => ("packShip", format!("ship:{ship_id}")),
             Intent::BankOp { planet_id, op, .. } => ("bank", format!("{op:?}@{planet_id}")),
         }
     }
@@ -1586,7 +1657,8 @@ impl World {
             return HashMap::new();
         }
 
-        // Refund previous PLANET:* buy orders on this station FIRST so treasury reflects true liquid cash
+        // Refund previous PLANET:* buy orders on this station FIRST so treasury reflects true liquid cash,
+        // while preserving their order_ids by item so UI DealOrder stays valid across ticks.
         let sid = format!("ST:{planet_id}");
         let planet_owner = format!("PLANET:{planet_id}");
         let prev_ids: Vec<OrderId> = self
@@ -1601,16 +1673,18 @@ impl World {
                     .collect()
             })
             .unwrap_or_default();
+        let mut reusable_order_ids: HashMap<ItemId, OrderId> = HashMap::new();
         for oid in prev_ids {
             if let Some(removed) = self.stations.get_mut(&sid).unwrap().remove_order(oid) {
+                reusable_order_ids.entry(removed.item_id.clone()).or_insert(removed.order_id);
                 let p = self.planets.get_mut(planet_id).unwrap();
                 credit_cash(&mut p.treasury, removed.escrow_cash);
             }
         }
 
         // Reality-aligned monetary loop: cities normally run on wages, taxes, storage rent, and bank
-        // excess remittances rather than unconditional printing. Only drip an emergency subsistence
-        // backstop when BOTH local treasury is below operational floor AND global circulation isn't bloated.
+        // excess remittances rather than unconditional printing. Drip an emergency subsistence backstop
+        // when local treasury falls below survival floor (strictly recorded via `record_mint`).
         let total_pop: f64 = self.planets.values().map(|pl| pl.population).sum();
         let active_companies = self.companies.len() as f64;
         let civic_cpi = self.cpi.clamp(0.5, 3.0);
@@ -1623,10 +1697,10 @@ impl World {
             let Some(p) = self.planets.get_mut(planet_id) else {
                 return HashMap::new();
             };
-            let treasury_floor = to_money((p.population * 2.2 * civic_cpi).max(2_500.0 * civic_cpi));
-            if p.treasury < treasury_floor && total_circ < max_comfortable_money {
+            let treasury_floor = to_money((p.population * 4.0 * civic_cpi).max(6_000.0 * civic_cpi));
+            if p.treasury < treasury_floor && total_circ < max_comfortable_money.saturating_mul(3) {
                 let normal_drip =
-                    to_money(p.population * p.civic_output_per_capita * p.prosperity * civic_cpi);
+                    to_money(p.population * p.civic_output_per_capita * p.prosperity.max(0.5) * civic_cpi);
                 let gap_drip = ((treasury_floor - p.treasury) / 4).max(1);
                 let civic_mint = normal_drip.min(gap_drip).max(0);
                 if civic_mint > 0 {
@@ -1640,9 +1714,8 @@ impl World {
             return demands;
         }
 
-        // Independent per-item budget allocation (Engel's Law): share weights use structural
-        // catalog baselines & necessity priorities rather than live runaway `ema_slow` prices,
-        // so one spiked good (e.g. disposal_cert) can NEVER starve food/water/oxygen/power.
+        // Independent per-item budget allocation (Engel's Law) blended with capped live slow EMA
+        // so basic survival items remain affordable even when CPI or individual prices shift.
         let budget = {
             let p = &self.planets[planet_id];
             (p.treasury * 18) / 100
@@ -1666,6 +1739,16 @@ impl World {
 
             let it_def = self.catalog.items.get(item);
             let base_ref = it_def.map(|i| i.ref_price).unwrap_or(4.0).max(0.5) * self.cpi;
+            let st_ref = &self.stations[&sid];
+            let slow_f = st_ref
+                .ema_slow
+                .get(item)
+                .copied()
+                .map(from_money)
+                .unwrap_or(base_ref)
+                .clamp(base_ref * 0.25, base_ref * 8.0);
+            let eff_ref = base_ref.max(slow_f * 0.65);
+
             let priority = match it_def {
                 Some(it) if it.has_tag("basic_survival") || it.has_tag("power") => 2.5,
                 Some(it) if it.id == "disposal_cert" || it.has_tag("waste_service") => 0.70,
@@ -1680,7 +1763,7 @@ impl World {
 
             weights.insert(
                 item.clone(),
-                (share_qty * base_ref * priority * urgency).max(0.05),
+                (share_qty * eff_ref * priority * urgency).max(0.05),
             );
         }
         let total_w: f64 = weights.values().sum::<f64>().max(0.1);
@@ -1692,17 +1775,10 @@ impl World {
                 .bought_this_tick
                 .get(item)
                 .unwrap_or(&0);
-            let rem_qty = qty.saturating_sub(already_bought);
+            let mut rem_qty = qty.saturating_sub(already_bought);
             if rem_qty == 0 {
                 continue;
             }
-            let share = weights[item] / total_w;
-            let full_item_budget = ((budget as f64) * share) as Money;
-            let item_budget = (full_item_budget.saturating_mul(rem_qty as Money)) / (qty.max(1) as Money);
-            if item_budget <= 0 {
-                continue;
-            }
-            let item_cap = item_budget / (rem_qty.max(1) as Money);
 
             let st = &self.stations[&sid];
             let ba = st.best_ask(item);
@@ -1712,50 +1788,99 @@ impl World {
                 .unwrap_or(&to_money(self.catalog.items[item].ref_price));
             let slow_p = *st.ema_slow.get(item).unwrap_or(&last_p);
             let prev_bid = *self.planets[planet_id].prev_bids.get(item).unwrap_or(&slow_p);
-            // Smooth upward city procurement ramp (+8%/tick above prev_bid/slow EMA): lets real
-            // shortages bid prices upward naturally while blocking 1-tick 50x thin-book spikes.
-            let ramp_cap = prev_bid
-                .max(slow_p)
+
+            // Strategic city stockpile buffer: draw down local reserve during price spikes instead of
+            // chasing pumped asks; opportunistically restock up to 24 ticks of demand when prices are calm.
+            let stock_have = self.planets[planet_id]
+                .city_stock
+                .get(item)
+                .copied()
+                .unwrap_or(0);
+            let pumped_ask = ba.is_some_and(|a| a > slow_p.saturating_mul(135) / 100);
+            if pumped_ask && stock_have > 0 {
+                let take_buf = rem_qty.min(stock_have);
+                if take_buf > 0 {
+                    let p_mut = self.planets.get_mut(planet_id).unwrap();
+                    let s_entry = p_mut.city_stock.entry(item.clone()).or_insert(0);
+                    *s_entry = s_entry.saturating_sub(take_buf);
+                    *p_mut.bought_this_tick.entry(item.clone()).or_insert(0) += take_buf;
+                    rem_qty = rem_qty.saturating_sub(take_buf);
+                }
+            }
+
+            let target_buffer = qty.saturating_mul(24);
+            let want_qty = if rem_qty == 0 {
+                // Already satisfied from stockpile; only post a calm resting bid if buffer < target
+                if stock_have < target_buffer && ba.is_none_or(|a| a <= slow_p.saturating_mul(105) / 100) {
+                    qty.min(target_buffer.saturating_sub(stock_have))
+                } else {
+                    0
+                }
+            } else if !pumped_ask
+                && stock_have < target_buffer
+                && ba.is_some_and(|a| a <= slow_p.saturating_mul(105) / 100)
+            {
+                let restock = (target_buffer - stock_have).min(qty.saturating_mul(2));
+                rem_qty.saturating_add(restock)
+            } else {
+                rem_qty
+            };
+            if want_qty == 0 {
+                continue;
+            }
+
+            let share = weights[item] / total_w;
+            let full_item_budget = ((budget as f64) * share) as Money;
+            let item_budget =
+                (full_item_budget.saturating_mul(rem_qty.max(1) as Money)) / (qty.max(1) as Money);
+            if item_budget <= 0 {
+                continue;
+            }
+            let item_cap = item_budget / (want_qty.max(1) as Money);
+
+            let calm_anchor = prev_bid.min(slow_p.saturating_mul(125) / 100).max(slow_p);
+            let ramp_cap = calm_anchor
                 .saturating_mul(108)
                 .saturating_div(100)
                 .max(to_money(0.05 * self.cpi));
             let band_cap = price_band_max(self.reference_price_for(&sid, item));
 
-            let (order_qty, raw_bid) = if let Some(ask_p) = ba {
+            let (order_qty, raw_bid, should_ratchet_prev) = if pumped_ask {
+                // Never chase pumped asks; rest passively at slow EMA
+                (want_qty, slow_p.min(item_cap.max(slow_p)), false)
+            } else if let Some(ask_p) = ba {
                 let admissible_ask = ask_p.min(ramp_cap).min(band_cap);
                 if item_cap >= admissible_ask {
-                    (rem_qty, ask_p.saturating_mul(103) / 100)
+                    (want_qty, ask_p.saturating_mul(103) / 100, true)
                 } else if item_budget >= admissible_ask && admissible_ask > 0 {
-                    // Within this item's isolated budget, buy as many units as affordable
                     let afford_q = (item_budget / admissible_ask)
-                        .min(rem_qty as Money)
+                        .min(want_qty as Money)
                         .clamp(0, u32::MAX as Money) as u32;
                     if afford_q == 0 {
                         continue;
                     }
-                    (afford_q, admissible_ask)
+                    (afford_q, admissible_ask, true)
                 } else {
                     if item_cap <= 0 {
                         continue;
                     }
-                    (rem_qty, item_cap)
+                    (want_qty, item_cap, false)
                 }
             } else {
                 if item_cap <= 0 {
                     continue;
                 }
                 let b = item_cap
-                    .min(last_p.saturating_mul(6))
-                    .min((last_p.saturating_mul(108) / 100).max(prev_bid.saturating_mul(102) / 100))
+                    .min(slow_p.saturating_mul(2))
+                    .min((slow_p.saturating_mul(108) / 100).max(prev_bid.saturating_mul(102) / 100))
                     .min(ramp_cap);
-                (rem_qty, b)
+                (want_qty, b, true)
             };
 
             let clean_bid = raw_bid
                 .min(ramp_cap)
                 .min(band_cap)
                 .max(to_money(0.02 * self.cpi));
-            // Checked qty*price: never let planet escrow wrap into a negative/free treasury.
             let Some(needed_escrow) = checked_notional(order_qty, clean_bid) else {
                 continue;
             };
@@ -1772,14 +1897,19 @@ impl World {
             if !debit_cash(&mut self.planets.get_mut(planet_id).unwrap().treasury, needed_escrow) {
                 continue;
             }
-            self.planets
-                .get_mut(planet_id)
-                .unwrap()
-                .prev_bids
-                .insert(item.clone(), clean_bid);
+            if should_ratchet_prev {
+                self.planets
+                    .get_mut(planet_id)
+                    .unwrap()
+                    .prev_bids
+                    .insert(item.clone(), clean_bid);
+            }
 
-            let oid = self.next_order_id;
-            self.next_order_id += 1;
+            let oid = reusable_order_ids.remove(item).unwrap_or_else(|| {
+                let id = self.next_order_id;
+                self.next_order_id += 1;
+                id
+            });
             self.stations.get_mut(&sid).unwrap().insert_order(Order {
                 order_id: oid,
                 owner_id: planet_owner.clone(),
@@ -1827,6 +1957,16 @@ impl World {
                 }
                 if !self.stations.contains_key(&station_id) {
                     return Err((ERR_NOT_FOUND, "station not found"));
+                }
+                if self.is_instant_item(&item_id)
+                    && !station_id
+                        .strip_prefix("ST:")
+                        .is_some_and(|pid| self.planets.contains_key(pid))
+                {
+                    return Err((
+                        ERR_INVALID_TARGET,
+                        "instant items can only be traded at planetary orbital stations",
+                    ));
                 }
                 let ref_price = self.reference_price_for(&station_id, &item_id);
                 // Unit price band: [1, ref_price * 100 * MONEY_SCALE]. Sell orders lock no cash but
@@ -1939,10 +2079,11 @@ impl World {
                         credit_cash(&mut comp.cash, order.escrow_cash);
                     }
                     OrderSide::Sell => {
-                        self.companies.get_mut(company_id).unwrap().add_station_qty(
+                        self.refund_sell_order_inventory(
+                            company_id,
                             &order.station_id,
                             &order.item_id,
-                            order.qty as i64,
+                            order.qty,
                         );
                     }
                 }
@@ -1974,6 +2115,16 @@ impl World {
                 };
                 if !not_self {
                     return Err((ERR_INVALID_TARGET, "cannot deal own order"));
+                }
+                if self.is_instant_item(&item_id)
+                    && !sid
+                        .strip_prefix("ST:")
+                        .is_some_and(|pid| self.planets.contains_key(pid))
+                {
+                    return Err((
+                        ERR_INVALID_TARGET,
+                        "instant items can only be traded at planetary orbital stations",
+                    ));
                 }
                 // Enforce CLOB price priority: DealOrder cannot skip better-priced resting counterparty
                 // orders (closes deep-book wash-trade / EMA-poisoning attacks).
@@ -2385,6 +2536,12 @@ impl World {
                     if qty == 0 || !self.catalog.items.contains_key(&it) {
                         return Err((ERR_INVALID_ARGS, "invalid cargo item or zero qty"));
                     }
+                    if self.is_instant_item(&it) {
+                        return Err((
+                            ERR_INVALID_ARGS,
+                            "instant items (power/disposal_cert) cannot be shipped by vessel",
+                        ));
+                    }
                     *clean_cargo.entry(it).or_insert(0) += qty;
                     total_units = total_units.saturating_add(qty);
                 }
@@ -2492,6 +2649,82 @@ impl World {
                     comp.add_ground_qty(&loc, &repair_item, -(need as i64));
                 }
                 comp.ships[idx].durability = 100.0;
+                Ok(())
+            }
+
+            Intent::DeployShip {
+                location,
+                ship_type,
+                qty,
+            } => {
+                let sz = match ship_type.as_str() {
+                    "ship_small" => ShipSize::Small,
+                    "ship_medium" => ShipSize::Medium,
+                    "ship_large" => ShipSize::Large,
+                    _ => return Err((ERR_INVALID_ARGS, "invalid ship_type")),
+                };
+                if qty == 0 || qty > 64 {
+                    return Err((ERR_INVALID_ARGS, "deploy qty must be in 1..=64"));
+                }
+                let is_st = location.starts_with("ST:");
+                if is_st {
+                    if !self.stations.contains_key(&location) {
+                        return Err((ERR_NOT_FOUND, "station not found"));
+                    }
+                } else if !self.planets.contains_key(&location) {
+                    return Err((ERR_NOT_FOUND, "planet not found"));
+                }
+                let comp = self.companies.get_mut(company_id).unwrap();
+                let have = if is_st {
+                    comp.station_qty(&location, &ship_type)
+                } else {
+                    comp.ground_qty(&location, &ship_type)
+                };
+                if have < qty {
+                    return Err((ERR_NOT_ENOUGH_RESOURCES, "insufficient ship hulls in inventory"));
+                }
+                if is_st {
+                    comp.add_station_qty(&location, &ship_type, -(qty as i64));
+                } else {
+                    comp.add_ground_qty(&location, &ship_type, -(qty as i64));
+                }
+                for _ in 0..qty {
+                    let sid_ship = self.next_ship_id;
+                    self.next_ship_id += 1;
+                    comp.ships.push(Ship {
+                        id: sid_ship,
+                        owner_id: company_id.to_string(),
+                        size: sz,
+                        durability: 100.0,
+                        location: location.clone(),
+                        busy_until: 0,
+                        cargo: HashMap::new(),
+                    });
+                }
+                Ok(())
+            }
+
+            Intent::PackShip { ship_id } => {
+                let comp = self.companies.get_mut(company_id).unwrap();
+                let Some(idx) = comp.ships.iter().position(|s| s.id == ship_id) else {
+                    return Err((ERR_NOT_OWNER, "ship not found"));
+                };
+                if comp.ships[idx].is_busy(tick) {
+                    return Err((ERR_BUSY, "ship is in flight"));
+                }
+                if comp.ships[idx].cargo.values().any(|&q| q > 0) {
+                    return Err((ERR_INVALID_TARGET, "ship cargo must be empty before packing"));
+                }
+                if comp.ships[idx].durability < 99.9 {
+                    return Err((ERR_INVALID_TARGET, "repair ship to full durability before packing"));
+                }
+                let ship = comp.ships.remove(idx);
+                let item_id = ship.size.item_id().to_string();
+                if ship.location.starts_with("ST:") {
+                    comp.add_station_qty(&ship.location, &item_id, 1);
+                } else {
+                    comp.add_ground_qty(&ship.location, &item_id, 1);
+                }
                 Ok(())
             }
 
@@ -2603,9 +2836,12 @@ impl World {
                 if order.qty == 0 {
                     return;
                 }
-                if let Some(c) = self.companies.get_mut(&order.owner_id) {
-                    c.add_station_qty(&order.station_id, &order.item_id, order.qty as i64);
-                }
+                self.refund_sell_order_inventory(
+                    &order.owner_id,
+                    &order.station_id,
+                    &order.item_id,
+                    order.qty,
+                );
             }
         }
     }
@@ -2648,8 +2884,19 @@ impl World {
         // 4. Deliver goods to buyer
         if let Some(pid) = fill.buyer_id.strip_prefix("PLANET:") {
             if let Some(p) = self.planets.get_mut(pid) {
-                let qty = p.bought_this_tick.entry(fill.item_id.clone()).or_insert(0);
-                *qty = qty.saturating_add(fill.qty);
+                let demand = p.last_demands.get(&fill.item_id).copied().unwrap_or(fill.qty);
+                let cur_bought = p.bought_this_tick.get(&fill.item_id).copied().unwrap_or(0);
+                let need_now = demand.saturating_sub(cur_bought);
+                let consume_now = fill.qty.min(need_now);
+                let to_stock = fill.qty.saturating_sub(consume_now);
+                if consume_now > 0 {
+                    let qty = p.bought_this_tick.entry(fill.item_id.clone()).or_insert(0);
+                    *qty = qty.saturating_add(consume_now);
+                }
+                if to_stock > 0 {
+                    let st_entry = p.city_stock.entry(fill.item_id.clone()).or_insert(0);
+                    *st_entry = st_entry.saturating_add(to_stock);
+                }
             }
         } else {
             let instant = self.is_instant_item(&fill.item_id);

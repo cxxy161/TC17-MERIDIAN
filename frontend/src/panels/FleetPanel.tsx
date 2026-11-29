@@ -456,6 +456,23 @@ export const FleetPanel: React.FC<PaneProps> = ({ openTemp }) => {
                     消耗维修件修复（需 {repairNeed || '?'}）
                   </button>
                 )}
+                {!activeShip.is_busy && (
+                  <button
+                    type="button"
+                    onClick={() => void sendIntent({ PackShip: { ship_id: activeShip.id } })}
+                    disabled={loadedUnits > 0 || durability < 99.9}
+                    title={
+                      loadedUnits > 0
+                        ? '请先清空货舱再封存'
+                        : durability < 99.9
+                          ? '需先修满耐久（100%）才可封存进仓出售'
+                          : '封存进当前位置仓库（停靠轨道站后可直接在盘口挂卖）'
+                    }
+                    className="pill-btn py-0 text-[10px] text-sky-300 border-sky-500/40 disabled:opacity-40"
+                  >
+                    封存进仓（可出售）
+                  </button>
+                )}
                 {!activeShip.is_busy && durability < 99.9 && !canRepair && (
                   <span className="text-[10px] text-amber-300/80">{repairHint}</span>
                 )}

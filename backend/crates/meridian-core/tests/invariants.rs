@@ -60,6 +60,8 @@ fn test_conservation_across_banking_fees_and_npc_bankruptcies() {
         )]);
     }
 
+    world.companies.get_mut("player1").unwrap().add_ground_qty("P1", "water", 25);
+
     world.step_tick(vec![
         (
             "player1".to_string(),
@@ -73,7 +75,7 @@ fn test_conservation_across_banking_fees_and_npc_bankruptcies() {
                     ship_id: world.companies["player1"].ships[0].id,
                     from: "P1".to_string(),
                     to: "ST:P1".to_string(),
-                    cargo: vec![("power".to_string(), 25)],
+                    cargo: vec![("water".to_string(), 25)],
                 },
             ],
         ),
@@ -222,7 +224,7 @@ fn test_player_never_bankrupted_even_when_deeply_insolvent() {
                 ship_id: world.companies["counterparty"].ships[0].id,
                 from: "P2".to_string(),
                 to: "ST:P2".to_string(),
-                cargo: vec![("power".to_string(), 5)],
+                cargo: vec![("water".to_string(), 5)],
             }],
         ),
     ]);
@@ -237,7 +239,7 @@ fn test_player_never_bankrupted_even_when_deeply_insolvent() {
             vec![Intent::CreateOrder {
                 station_id: "ST:P2".to_string(),
                 side: OrderSide::Sell,
-                item_id: "power".to_string(),
+                item_id: "water".to_string(),
                 qty: 1,
                 price: to_money(2_000.0),
             }],
@@ -247,7 +249,7 @@ fn test_player_never_bankrupted_even_when_deeply_insolvent() {
             vec![Intent::CreateOrder {
                 station_id: "ST:P2".to_string(),
                 side: OrderSide::Buy,
-                item_id: "power".to_string(),
+                item_id: "water".to_string(),
                 qty: 1,
                 price: to_money(2_000.0),
             }],
@@ -374,7 +376,7 @@ fn test_manufacturing_recipe_switch_recycling_and_interplanetary_logistics() {
             to: "ST:P1".to_string(),
             cargo: vec![
                 ("steel".to_string(), steel_produced.min(5)),
-                ("disposal_cert".to_string(), cert_produced.min(4)),
+                ("water".to_string(), 4),
             ],
         }],
     )]);
@@ -385,7 +387,7 @@ fn test_manufacturing_recipe_switch_recycling_and_interplanetary_logistics() {
 
     assert_eq!(world.companies["ind"].ships[0].location, "ST:P1");
     assert!(world.companies["ind"].station_qty("ST:P1", "steel") > 0);
-    assert!(world.companies["ind"].station_qty("ST:P1", "disposal_cert") > 0);
+    assert!(world.companies["ind"].station_qty("ST:P1", "water") > 0);
 
     // Verify snapshot_for produces complete script-ready data and direct same-system orbital route ST:P1 -> ST:P2
     let snap = world.snapshot_for("ind").expect("snapshot for ind");
@@ -1417,4 +1419,161 @@ fn test_deal_order_can_fill_resting_planet_buy_order() {
         "PLANET:P2 bought_this_tick must count DealOrder fills"
     );
     assert_eq!(world.conservation_error(), 0);
+}
+
+#[test]
+fn test_instant_power_refunds_to_ground_blocks_shipping_and_migrates() {
+    let catalog = load_production_catalog();
+    let mut world = World::new_standard(catalog);
+    spawn_test_company(&mut world, "p_pwr", 5_000.0, "P1");
+    world.companies.get_mut("p_pwr").unwrap().add_ground_qty("P1", "power", 50);
+
+    // Selling power at ST:P1 deducts from ground_inv, and CancelOrder must return it to ground_inv (never ST:P1).
+    let rep1 = world.step_tick(vec![(
+        "p_pwr".to_string(),
+        vec![Intent::CreateOrder {
+            station_id: "ST:P1".to_string(),
+            side: OrderSide::Sell,
+            item_id: "power".to_string(),
+            qty: 20,
+            price: to_money(2.0),
+        }],
+    )]);
+    assert_eq!(rep1.rejected_intents, 0);
+    assert_eq!(world.companies["p_pwr"].ground_qty("P1", "power"), 90);
+    let oid = world.stations["ST:P1"].asks["power"]
+        .iter()
+        .find(|o| o.owner_id == "p_pwr")
+        .expect("resting power ask")
+        .order_id;
+
+    let rep2 = world.step_tick(vec![(
+        "p_pwr".to_string(),
+        vec![Intent::CancelOrder { order_id: oid }],
+    )]);
+    assert_eq!(rep2.rejected_intents, 0);
+    assert_eq!(world.companies["p_pwr"].station_qty("ST:P1", "power"), 0);
+    assert!(world.companies["p_pwr"].ground_qty("P1", "power") >= 108);
+
+    // Shipping instant items (power) must be rejected.
+    let ship_id = world.companies["p_pwr"].ships[0].id;
+    let rep3 = world.step_tick(vec![(
+        "p_pwr".to_string(),
+        vec![Intent::DispatchShip {
+            ship_id,
+            from: "P1".to_string(),
+            to: "ST:P1".to_string(),
+            cargo: vec![("power".to_string(), 5)],
+        }],
+    )]);
+    assert_eq!(rep3.rejected_intents, 1);
+
+    // Trading instant items at ST:HUB must be rejected.
+    let rep4 = world.step_tick(vec![(
+        "p_pwr".to_string(),
+        vec![Intent::CreateOrder {
+            station_id: "ST:HUB".to_string(),
+            side: OrderSide::Buy,
+            item_id: "power".to_string(),
+            qty: 5,
+            price: to_money(2.0),
+        }],
+    )]);
+    assert_eq!(rep4.rejected_intents, 1);
+
+    // Legacy trapped station_inv instant items migrate cleanly back to ground_inv.
+    world.companies.get_mut("p_pwr").unwrap().add_station_qty("ST:P1", "power", 123);
+    let moved = world.migrate_instant_station_inventory();
+    assert_eq!(moved, 123);
+    assert_eq!(world.companies["p_pwr"].station_qty("ST:P1", "power"), 0);
+    assert!(world.companies["p_pwr"].ground_qty("P1", "power") >= 230);
+}
+
+#[test]
+fn test_deploy_and_pack_ship_roundtrip_enforces_durability() {
+    let catalog = load_production_catalog();
+    let mut world = World::new_standard(catalog);
+    spawn_test_company(&mut world, "p_ship", 5_000.0, "P1");
+    let init_ships = world.companies["p_ship"].ships.len();
+    world.companies.get_mut("p_ship").unwrap().add_ground_qty("P1", "ship_medium", 1);
+
+    let rep1 = world.step_tick(vec![(
+        "p_ship".to_string(),
+        vec![Intent::DeployShip {
+            location: "P1".to_string(),
+            ship_type: "ship_medium".to_string(),
+            qty: 1,
+        }],
+    )]);
+    assert_eq!(rep1.rejected_intents, 0);
+    assert_eq!(world.companies["p_ship"].ground_qty("P1", "ship_medium"), 0);
+    assert_eq!(world.companies["p_ship"].ships.len(), init_ships + 1);
+    let new_ship_id = world.companies["p_ship"].ships.last().unwrap().id;
+
+    // Damaged ship cannot be packed back into inventory.
+    world.companies.get_mut("p_ship").unwrap().ships.last_mut().unwrap().durability = 75.0;
+    let rep2 = world.step_tick(vec![(
+        "p_ship".to_string(),
+        vec![Intent::PackShip { ship_id: new_ship_id }],
+    )]);
+    assert_eq!(rep2.rejected_intents, 1);
+
+    // Restored to full durability, PackShip returns ship_medium to ground_inv cleanly.
+    world.companies.get_mut("p_ship").unwrap().ships.last_mut().unwrap().durability = 100.0;
+    let rep3 = world.step_tick(vec![(
+        "p_ship".to_string(),
+        vec![Intent::PackShip { ship_id: new_ship_id }],
+    )]);
+    assert_eq!(rep3.rejected_intents, 0);
+    assert_eq!(world.companies["p_ship"].ships.len(), init_ships);
+    assert_eq!(world.companies["p_ship"].ground_qty("P1", "ship_medium"), 1);
+}
+
+#[test]
+fn test_planet_bid_order_id_persists_and_city_stock_resists_pump() {
+    let catalog = load_production_catalog();
+    let mut world = World::new_standard(catalog);
+    spawn_test_company(&mut world, "p_mm", 50_000.0, "P1");
+    world.companies.get_mut("p_mm").unwrap().add_station_qty("ST:P1", "water", 100);
+
+    // Seed city_stock and check order_id stability across ticks on P2 (habitable city)
+    world.planets.get_mut("P2").unwrap().city_stock.insert("water".to_string(), 20);
+    world.step_tick(vec![]);
+    let oid1 = world.stations["ST:P2"]
+        .bids
+        .get("water")
+        .and_then(|v| v.iter().find(|o| o.owner_id == "PLANET:P2"))
+        .map(|o| o.order_id);
+    world.step_tick(vec![]);
+    let oid2 = world.stations["ST:P2"]
+        .bids
+        .get("water")
+        .and_then(|v| v.iter().find(|o| o.owner_id == "PLANET:P2"))
+        .map(|o| o.order_id);
+    assert!(oid1.is_some(), "PLANET:P2 water bid must exist");
+    assert_eq!(oid1, oid2, "resting PLANET:* order_id must persist across ticks");
+
+    // Post a pumped 10x ask: city must draw from city_stock instead of paying 10x!
+    world.companies.get_mut("p_mm").unwrap().add_station_qty("ST:P2", "water", 100);
+    let stock_before = world.planets["P2"].city_stock.get("water").copied().unwrap_or(0);
+    let rep = world.step_tick(vec![(
+        "p_mm".to_string(),
+        vec![Intent::CreateOrder {
+            station_id: "ST:P2".to_string(),
+            side: OrderSide::Sell,
+            item_id: "water".to_string(),
+            qty: 10,
+            price: to_money(25.0),
+        }],
+    )]);
+    assert_eq!(rep.rejected_intents, 0);
+    assert!(
+        rep.fills.iter().all(|f| !(f.buyer_id == "PLANET:P2" && f.item_id == "water" && f.price >= to_money(25.0))),
+        "city with stockpile must not chase pumped 10x asks"
+    );
+    let stock_after = world.planets["P2"].city_stock.get("water").copied().unwrap_or(0);
+    assert!(
+        stock_after < stock_before,
+        "city_stock should be consumed during spike (before={stock_before}, after={stock_after})"
+    );
 }

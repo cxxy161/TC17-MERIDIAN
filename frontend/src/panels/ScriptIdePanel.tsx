@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { EditorState } from '@codemirror/state';
+import { EditorSelection, EditorState } from '@codemirror/state';
 import {
   crosshairCursor,
   drawSelection,
@@ -15,12 +15,16 @@ import {
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import {
   bracketMatching,
-  defaultHighlightStyle,
   foldGutter,
   foldKeymap,
+  getIndentation,
+  HighlightStyle,
   indentOnInput,
+  indentString,
+  indentUnit,
   syntaxHighlighting,
 } from '@codemirror/language';
+import { tags as t } from '@lezer/highlight';
 import {
   completionPath,
   javascript,
@@ -32,16 +36,28 @@ import {
   autocompletion,
   closeBrackets,
   closeBracketsKeymap,
-  completeAnyWord,
   completionKeymap,
   snippetCompletion,
   type Completion,
   type CompletionContext,
   type CompletionResult,
 } from '@codemirror/autocomplete';
-import { oneDark } from '@codemirror/theme-one-dark';
 import { useGameStore } from '../store/useGameStore';
 import type { PaneProps } from '../layout/paneRegistry';
+
+const meridianHighlightStyle = HighlightStyle.define([
+  { tag: [t.keyword, t.controlKeyword, t.moduleKeyword, t.operatorKeyword], color: '#c084fc', fontWeight: '500' },
+  { tag: [t.function(t.variableName), t.function(t.propertyName), t.labelName], color: '#60a5fa' },
+  { tag: [t.variableName, t.local(t.variableName)], color: '#e2e8f0' },
+  { tag: [t.definition(t.variableName), t.definition(t.propertyName)], color: '#f8fafc' },
+  { tag: [t.propertyName], color: '#7dd3fc' },
+  { tag: [t.constant(t.name), t.standard(t.name), t.typeName, t.className, t.namespace], color: '#fbbf24' },
+  { tag: [t.number, t.integer, t.float, t.bool, t.atom, t.special(t.variableName)], color: '#fb923c' },
+  { tag: [t.string, t.special(t.string), t.regexp], color: '#34d399' },
+  { tag: [t.operator, t.punctuation, t.separator, t.bracket, t.paren, t.brace], color: '#2dd4bf' },
+  { tag: [t.comment, t.lineComment, t.blockComment, t.docComment], color: '#64748b', fontStyle: 'italic' },
+  { tag: t.invalid, color: '#f87171', textDecoration: 'underline wavy' },
+]);
 
 const GAME_ROOT_COMPLETIONS: Completion[] = [
   { label: 'time', type: 'property', detail: '当前 tick 序号' },
@@ -65,10 +81,18 @@ const GAME_ROOT_COMPLETIONS: Completion[] = [
     type: 'method',
     detail: '按字符串 ID 检索建筑/地块/工地/飞船/行星/站点',
   }),
+  snippetCompletion('deployShip(${location}, ${shipType}, ${1})', {
+    label: 'deployShip',
+    type: 'method',
+    detail: '将仓库中的船体（ship_small/medium/large）部署为可用飞船',
+  }),
 ];
 
 const GAME_CPU_COMPLETIONS: Completion[] = [
-  { label: 'limit', type: 'property', detail: '单 tick CPU 毫秒上限' },
+  { label: 'limit', type: 'property', detail: '单 tick 基础 CPU 毫秒上限' },
+  { label: 'tickLimit', type: 'property', detail: '本 tick 可用总上限（含缓存桶，最高 5x）' },
+  { label: 'bucket', type: 'property', detail: '当前 CPU 缓存桶剩余毫秒数' },
+  { label: 'bucketLimit', type: 'property', detail: 'CPU 缓存桶容量上限（5 倍基础配额）' },
   { label: 'getUsed', type: 'method', apply: 'getUsed()', detail: '本 tick 已消耗毫秒数' },
 ];
 
@@ -413,21 +437,84 @@ export const ScriptIdePanel: React.FC<PaneProps> = ({ openTemp }) => {
         drawSelection(),
         dropCursor(),
         EditorState.allowMultipleSelections.of(true),
+        EditorState.tabSize.of(2),
+        indentUnit.of('  '),
         indentOnInput(),
-        syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
+        syntaxHighlighting(meridianHighlightStyle),
         bracketMatching(),
         closeBrackets(),
         highlightActiveLine(),
         rectangularSelection(),
         crosshairCursor(),
+        EditorView.contentAttributes.of({
+          spellcheck: 'false',
+          autocorrect: 'off',
+          autocapitalize: 'off',
+          autocomplete: 'off',
+        }),
         javascript(),
-        javascriptLanguage.data.of({ autocomplete: apiCompletionSource }),
+        javascriptLanguage.data.of({
+          autocomplete: (ctx: CompletionContext): CompletionResult | null => {
+            const res = apiCompletionSource(ctx);
+            if (!res) return null;
+            const seen = new Set<string>();
+            const deduped = res.options.filter((opt) => {
+              if (seen.has(opt.label)) return false;
+              seen.add(opt.label);
+              return true;
+            });
+            return { ...res, options: deduped };
+          },
+        }),
         javascriptLanguage.data.of({ autocomplete: sandboxScopeCompletions }),
-        javascriptLanguage.data.of({ autocomplete: completeAnyWord }),
-        oneDark,
         autocompletion({ activateOnTyping: true }),
         keymap.of([
           { key: 'Tab', run: acceptCompletion },
+          {
+            key: 'Enter',
+            run: (targetView) => {
+              const { state: st } = targetView;
+              if (st.readOnly) return false;
+              const changes = st.changeByRange((range) => {
+                const { from, to } = range;
+                const line = st.doc.lineAt(from);
+                const curIndent = line.text.match(/^[\t ]*/)?.[0] ?? '';
+                const before = st.sliceDoc(Math.max(0, from - 1), from);
+                const after = st.sliceDoc(to, Math.min(st.doc.length, to + 1));
+                const betweenBrackets =
+                  from === to &&
+                  ((before === '{' && after === '}') ||
+                    (before === '[' && after === ']') ||
+                    (before === '(' && after === ')'));
+                if (betweenBrackets) {
+                  const innerCol = getIndentation(st, from);
+                  const innerIndent =
+                    innerCol !== null && innerCol > curIndent.length
+                      ? indentString(st, innerCol)
+                      : `${curIndent}  `;
+                  const insert = `\n${innerIndent}\n${curIndent}`;
+                  const cursor = from + 1 + innerIndent.length;
+                  return {
+                    changes: { from, to, insert },
+                    range: EditorSelection.cursor(cursor),
+                  };
+                }
+                const calcCol = getIndentation(st, from);
+                const nextIndent =
+                  calcCol !== null && calcCol >= curIndent.length
+                    ? indentString(st, calcCol)
+                    : curIndent;
+                const insert = `\n${nextIndent}`;
+                const cursor = from + insert.length;
+                return {
+                  changes: { from, to, insert },
+                  range: EditorSelection.cursor(cursor),
+                };
+              });
+              targetView.dispatch(changes, { userEvent: 'input', scrollIntoView: true });
+              return true;
+            },
+          },
           {
             key: 'Mod-s',
             preventDefault: true,

@@ -513,6 +513,8 @@ export type IntentPayload =
   | { BuyPlot: { planet_id: string; slot_id: number | null; listing_id: number | null } }
   | { DispatchShip: { ship_id: number; from: string; to: string; cargo: Array<[string, number]> } }
   | { RepairShip: { ship_id: number } }
+  | { DeployShip: { location: string; ship_type: string; qty: number } }
+  | { PackShip: { ship_id: number } }
   | { BankOp: { planet_id: string; op: 'deposit' | 'withdraw' | 'borrow' | 'repay'; amount: number } };
 
 /**

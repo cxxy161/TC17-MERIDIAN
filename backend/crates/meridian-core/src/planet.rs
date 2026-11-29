@@ -197,6 +197,8 @@ pub struct Planet {
     pub last_bought: HashMap<ItemId, u32>,
     pub bought_this_tick: HashMap<ItemId, u32>,
     pub prev_bids: HashMap<ItemId, Money>,
+    #[serde(default)]
+    pub city_stock: HashMap<ItemId, u32>,
 }
 
 impl Planet {
@@ -493,12 +495,17 @@ impl Planet {
         for (item_id, &want) in demands {
             let got = *self.bought_this_tick.get(item_id).unwrap_or(&0);
             let sat = (got as f64 / want.max(1) as f64).min(1.0);
-            sat_sum += sat;
-            w_sum += 1.0;
+            let it_def = catalog.items.get(item_id);
+            let item_w = match it_def {
+                Some(it) if it.has_tag("basic_survival") || it.has_tag("power") => 2.2,
+                _ => 1.0,
+            };
+            sat_sum += sat * item_w;
+            w_sum += item_w;
 
             if item_id == "disposal_cert" {
                 cleared_waste += got;
-            } else if let Some(it) = catalog.items.get(item_id) {
+            } else if let Some(it) = it_def {
                 if it.role == crate::schema::ItemRole::PlanetSupply {
                     // Every 2 units of physical consumer supplies consumed emits ~1 unit of city waste
                     new_waste += (got + 1) / 2;
@@ -554,11 +561,11 @@ impl Planet {
         }
 
         if self.prosperity_window.len() >= 120 {
-            if self.prosperity > 0.85 {
-                let growth_driver = (self.prosperity - 0.75).min(1.5);
+            if self.prosperity > 0.65 {
+                let growth_driver = (self.prosperity - 0.58).min(1.5);
                 let grown = self.population * (1.0 + 0.00018 * growth_driver);
                 self.population = grown.min(self.city_capacity);
-            } else if self.prosperity < 0.50 {
+            } else if self.prosperity < 0.45 {
                 self.population = (self.population * 0.99994).max(500.0);
             }
         }

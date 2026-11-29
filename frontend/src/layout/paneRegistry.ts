@@ -24,6 +24,7 @@ export type PaneKind =
   | 'memory'
   | 'console'
   | 'apidocs'
+  | 'changelog'
   | 'settings';
 
 export interface PaneParams {
@@ -114,7 +115,14 @@ export const PANE_CATALOG: PaneMeta[] = [
     group: '开发',
     keywords: 'api 文档 手册 game memory console require store 接口 参考 js 脚本 错误码',
   },
-  { kind: 'settings', label: '个人设置', description: '账号信息、昵称密码与登录会话管理', group: '系统', keywords: '设置 账号 昵称 密码 会话 登出 关于' },
+  {
+    kind: 'changelog',
+    label: '更新日志',
+    description: '查看最新版本更新内容与历史变更记录（前端、API 与后端修复）',
+    group: '系统',
+    keywords: '更新 日志 版本 历史 修复 changelog',
+  },
+  { kind: 'settings', label: '个人设置', description: '账号信息、昵称密码、UI 缩放、更新日志与引导', group: '系统', keywords: '设置 账号 昵称 密码 会话 登出 关于 更新 引导' },
 ];
 
 export const PANE_META_BY_KIND: Record<PaneKind, PaneMeta> = PANE_CATALOG.reduce(
@@ -193,6 +201,8 @@ export function paneTitle(kind: PaneKind, params: PaneParams | undefined, ctx: T
       return '控制台';
     case 'apidocs':
       return p.docId ? `API · ${docTitle(p.docId)}` : 'API 参考';
+    case 'changelog':
+      return '更新日志与历史';
     case 'settings':
       return '设置';
     default:
