@@ -38,6 +38,8 @@ pub struct LeaderboardRow {
     pub plots_count: usize,
     pub buildings_count: usize,
     pub ships_count: usize,
+    #[serde(default)]
+    pub ships_by_size: meridian_core::ShipCountsView,
     pub open_orders_count: usize,
 }
 
@@ -79,6 +81,8 @@ pub struct PlanetSummary {
     #[serde(default)]
     pub city_capacity: f64,
     pub demands: HashMap<String, u32>,
+    #[serde(default)]
+    pub last_bought: HashMap<String, u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -819,7 +823,14 @@ impl GameEngine {
                 .values()
                 .filter(|c| !c.is_player && c.profession == p && c.home_planet_id == *pl)
                 .count() as i32;
-            let deficit = want as i32 - have;
+            let global_have = self
+                .world
+                .companies
+                .values()
+                .filter(|c| !c.is_player && c.profession == p)
+                .count() as i32;
+            let global_bonus = if global_have < 6 { (6 - global_have) * 4 } else { 0 };
+            let deficit = (want as i32 - have) + global_bonus;
             if deficit > best_deficit {
                 best_deficit = deficit;
                 best_idx = i;
@@ -1184,9 +1195,14 @@ impl GameEngine {
                         let local_crowding_pen =
                             (have_pr as f64 / (cur_on_p.max(1) as f64 / 3.0)) * 0.25;
                         let global_crowding_pen =
-                            (global_have_pr as f64 / global_target.max(1.0)) * 0.55;
+                            (global_have_pr as f64 / global_target.max(1.0)) * 0.85
+                                + if global_have_pr * 2 >= total_npcs.max(6) {
+                                    3.0
+                                } else {
+                                    0.0
+                                };
                         let global_scarcity_bonus = if global_have_pr < 8 {
-                            (8 - global_have_pr) as f64 * 0.25
+                            (8 - global_have_pr) as f64 * 0.45
                         } else {
                             0.0
                         };
@@ -1334,6 +1350,7 @@ impl GameEngine {
                 city_level: p.city_level,
                 city_capacity: p.city_capacity,
                 demands: p.last_demands.clone(),
+                last_bought: p.last_bought.clone(),
             })
             .collect();
         out.sort_by(|a, b| a.orbit_radius.partial_cmp(&b.orbit_radius).unwrap_or(std::cmp::Ordering::Equal).then_with(|| a.id.cmp(&b.id)));
@@ -1358,6 +1375,14 @@ impl GameEngine {
                     .filter_map(|pid| self.world.plots.get(pid))
                     .map(|pl| pl.building_ids.len())
                     .sum();
+                let mut ships_by_size = meridian_core::ShipCountsView::default();
+                for s in &c.ships {
+                    match s.size {
+                        meridian_core::ShipSize::Small => ships_by_size.small += 1,
+                        meridian_core::ShipSize::Medium => ships_by_size.medium += 1,
+                        meridian_core::ShipSize::Large => ships_by_size.large += 1,
+                    }
+                }
                 LeaderboardRow {
                     id: c.id.clone(),
                     name: c.name.clone(),
@@ -1367,6 +1392,7 @@ impl GameEngine {
                     plots_count: c.plots.len(),
                     buildings_count,
                     ships_count: c.ships.len(),
+                    ships_by_size,
                     open_orders_count: order_counts.get(c.id.as_str()).copied().unwrap_or(0),
                 }
             })
@@ -1507,6 +1533,8 @@ impl GameEngine {
                             "durability": s.durability,
                             "busy_until": s.busy_until,
                             "is_busy": s.is_busy(self.world.tick),
+                            "fuel": s.fuel,
+                            "fuel_capacity": s.fuel_capacity(),
                             "cargo": s.cargo,
                         })
                     })

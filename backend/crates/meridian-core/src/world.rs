@@ -725,6 +725,7 @@ impl World {
             durability: 100.0,
             location: home_planet_id.to_string(),
             busy_until: 0,
+            fuel: ShipSize::Small.fuel_capacity(),
             cargo: HashMap::new(),
         });
         comp.add_ground_qty(home_planet_id, "power", 60);
@@ -779,7 +780,7 @@ impl World {
     pub fn starter_supplies_for_profession(profession: &str) -> Vec<(&'static str, u32)> {
         match profession {
             "env_recycle" => vec![
-                ("building_mat", 28),
+                ("building_mat", 300),
                 ("power", 120),
                 ("water", 120),
                 ("fuel", 60),
@@ -787,7 +788,7 @@ impl World {
                 ("bio_fiber", 20),
             ],
             "agri_bio" => vec![
-                ("building_mat", 28),
+                ("building_mat", 300),
                 ("power", 100),
                 ("water", 100),
                 ("fuel", 45),
@@ -797,7 +798,7 @@ impl World {
                 ("beverage", 25),
             ],
             "mining_ind" | _ => vec![
-                ("building_mat", 28),
+                ("building_mat", 300),
                 ("power", 100),
                 ("fuel", 45),
                 ("ore", 80),
@@ -868,6 +869,7 @@ impl World {
             durability: 100.0,
             location: home_planet_id.to_string(),
             busy_until: 0,
+            fuel: ShipSize::Small.fuel_capacity(),
             cargo: HashMap::new(),
         });
 
@@ -1013,9 +1015,11 @@ impl World {
         moved_total
     }
 
-    /// Upgrade legacy inhabited planets' fiscal output per capita and rescue depressed prosperity.
+    /// Upgrade legacy inhabited planets' fiscal output per capita, rescue drained treasuries,
+    /// and unstick integer-truncated `ema_slow` values.
     pub fn migrate_civic_economy(&mut self) -> u32 {
         let mut updated = 0u32;
+        let civic_cpi = self.cpi.clamp(0.5, 3.0);
         for p in self.planets.values_mut() {
             if p.city_count == 0 {
                 continue;
@@ -1049,11 +1053,92 @@ impl World {
                 p.wealth_tier = target_tier;
                 changed = true;
             }
+            let half_floor = to_money((p.population * 20.0 * civic_cpi).max(30_000.0 * civic_cpi));
+            if p.treasury < half_floor {
+                let top_up = half_floor - p.treasury;
+                p.treasury += top_up;
+                self.ledger.record_mint(top_up);
+                changed = true;
+            }
             if changed {
                 updated += 1;
             }
         }
+        for st in self.stations.values_mut() {
+            for (item_id, it_def) in &self.catalog.items {
+                if it_def.ref_price <= 0.0 {
+                    continue;
+                }
+                let min_sane = to_money(it_def.ref_price * 0.10).max(MONEY_SCALE / 10);
+                let cur = st.ema_slow.get(item_id).copied().unwrap_or(0);
+                if cur > 0 && cur < min_sane {
+                    let lt = st.last_trade_price.get(item_id).copied().unwrap_or(0);
+                    let reset_to = lt.max(to_money(it_def.ref_price * 0.50)).max(min_sane);
+                    st.ema_slow.insert(item_id.clone(), reset_to);
+                    updated += 1;
+                }
+            }
+        }
+        for comp in self.companies.values_mut() {
+            for s in &mut comp.ships {
+                let cap = s.fuel_capacity();
+                if s.fuel > cap {
+                    s.fuel = cap;
+                    updated += 1;
+                }
+            }
+        }
         updated
+    }
+
+    pub fn ground_storage_capacity(&self, company_id: &str, pid: &str) -> u32 {
+        let Some(comp) = self.companies.get(company_id) else {
+            return 0;
+        };
+        let mut plots_on_p = 0u32;
+        let mut warehouses_on_p = 0u32;
+        for plot_id in &comp.plots {
+            let Some(pl) = self.plots.get(plot_id) else {
+                continue;
+            };
+            if pl.planet_id != pid {
+                continue;
+            }
+            plots_on_p = plots_on_p.saturating_add(1);
+            for bid in &pl.building_ids {
+                if self
+                    .buildings
+                    .get(bid)
+                    .is_some_and(|b| b.building_type == "warehouse")
+                {
+                    warehouses_on_p = warehouses_on_p.saturating_add(1);
+                }
+            }
+        }
+        plots_on_p
+            .saturating_mul(10_000)
+            .saturating_add(warehouses_on_p.saturating_mul(20_000))
+    }
+
+    pub fn station_storage_capacity(&self, sid: &str) -> u32 {
+        let is_hub = sid == "ST:HUB"
+            || self.systems.values().any(|s| s.hub_station_id == sid);
+        if is_hub { 5_000 } else { 10_000 }
+    }
+
+    pub fn has_storage_room(&self, company_id: &str, loc: &str, item_id: &str, add_qty: u32) -> bool {
+        if add_qty == 0 || self.is_instant_item(item_id) {
+            return true;
+        }
+        let Some(comp) = self.companies.get(company_id) else {
+            return false;
+        };
+        if loc.starts_with("ST:") {
+            comp.physical_station_used(loc).saturating_add(add_qty) <= self.station_storage_capacity(loc)
+        } else {
+            comp.physical_ground_used(loc, &self.catalog).saturating_add(add_qty)
+                <= self.ground_storage_capacity(company_id, loc)
+        }
     }
 
     fn refund_sell_order_inventory(
@@ -1098,33 +1183,77 @@ impl World {
             .unwrap_or(fallback)
     }
 
-    /// Credit limit for a company's home-planet bank borrowing:
-    /// starter base floor (`2,000 * cpi`) or 50% of asset valuation (excluding borrowed cash),
-    /// preventing 100-credit fresh accounts from borrowing 196x their equity.
+    /// Credit limit for a company's home-planet bank borrowing based on real asset valuation:
+    /// plots (50% land price) + buildings (60% build cost) + ships (60% market/ref value)
+    /// + inventories (40% market/ref value) + savings (80%) - existing debt, floored at 4,000 * cpi.
     pub fn company_credit_limit(&self, company_id: &str) -> Money {
-        let base = to_money(2_000.0 * self.cpi);
+        let base = to_money(4_000.0 * self.cpi);
         let Some(comp) = self.companies.get(company_id) else {
             return base;
         };
-        let land_px = self
-            .planets
-            .get(&comp.home_planet_id)
-            .map(|p| from_money(p.primary_land_price(self.cpi)))
-            .unwrap_or(1_500.0);
-        let bld_count: usize = comp
-            .plots
-            .iter()
-            .filter_map(|pid| self.plots.get(pid))
-            .map(|pl| pl.building_ids.len())
-            .sum();
-        let fixed_assets = to_money(
-            (comp.plots.len() as f64) * land_px * 0.5
-                + (bld_count as f64) * 140.0 * self.cpi * 0.4
-                + (comp.ships.len() as f64) * 260.0 * self.cpi * 0.5,
-        );
+        let home_sid = format!("ST:{}", comp.home_planet_id);
+        let item_val_f = |item_id: &str| -> f64 {
+            let ref_p = self
+                .catalog
+                .items
+                .get(item_id)
+                .map(|i| i.ref_price * self.cpi)
+                .unwrap_or(1.0);
+            self.stations
+                .get(&home_sid)
+                .and_then(|st| st.ema_slow.get(item_id).copied())
+                .map(from_money)
+                .map(|p| p.clamp(ref_p * 0.4, ref_p * 3.0))
+                .unwrap_or(ref_p)
+        };
+        let mut plots_val = 0.0;
+        let mut blds_val = 0.0;
+        for pid in &comp.plots {
+            let Some(pl) = self.plots.get(pid) else {
+                continue;
+            };
+            let lp = self
+                .planets
+                .get(&pl.planet_id)
+                .map(|p| from_money(p.primary_land_price(self.cpi)))
+                .unwrap_or(1_500.0);
+            plots_val += lp * 0.50;
+            for bid in &pl.building_ids {
+                if let Some(b) = self.buildings.get(bid) {
+                    if let Some(bdef) = self.catalog.buildings.get(&b.building_type) {
+                        let mat_cost: f64 = bdef
+                            .build_cost
+                            .iter()
+                            .map(|c| c.qty as f64 * item_val_f(&c.item))
+                            .sum();
+                        blds_val += (mat_cost + 80.0 * self.cpi) * 0.60;
+                    }
+                }
+            }
+        }
+        let mut ships_val = 0.0;
+        for s in &comp.ships {
+            ships_val += item_val_f(s.size.item_id()) * 0.60;
+        }
+        let mut inv_val = 0.0;
+        for m in comp.ground_inv.values() {
+            for (it, &qty) in m {
+                if qty > 0 {
+                    inv_val += qty as f64 * item_val_f(it) * 0.40;
+                }
+            }
+        }
+        for m in comp.station_inv.values() {
+            for (it, &qty) in m {
+                if qty > 0 {
+                    inv_val += qty as f64 * item_val_f(it) * 0.40;
+                }
+            }
+        }
+        let asset_backed = to_money(plots_val + blds_val + ships_val + inv_val);
         let unencumbered_liquid =
             ((comp.savings * 4) / 5).saturating_add(comp.cash.saturating_sub(comp.debt) / 2);
-        base.max(fixed_assets.saturating_add(unencumbered_liquid))
+        base.max(asset_backed.saturating_add(unencumbered_liquid))
     }
 
     /// Credit revenue to a company seller; if their loan is past `debt_due_tick`, automatically
@@ -1215,6 +1344,9 @@ impl World {
                 "dispatch",
                 format!("ship:{ship_id}->{to}"),
             ),
+            Intent::RefuelShip { ship_id, .. } => ("refuelShip", format!("ship:{ship_id}")),
+            Intent::ListLand { plot_id, .. } => ("listLand", format!("plot:{plot_id}")),
+            Intent::CancelLandListing { plot_id } => ("cancelLand", format!("plot:{plot_id}")),
             Intent::RepairShip { ship_id } => ("repair", format!("ship:{ship_id}")),
             Intent::DeployShip { location, ship_type, qty } => (
                 "deployShip",
@@ -1331,9 +1463,6 @@ impl World {
                 p.bank.update_policy(p.prosperity, self.cpi);
             }
         }
-        if t % 12 == 0 {
-            self.charge_hub_storage_rent();
-        }
         self.accrue_bank_interest();
         let bankruptcies = self.process_npc_bankruptcies(t);
         if t % 24 == 0 {
@@ -1440,35 +1569,34 @@ impl World {
                             let bmod = *plot.building_mods.get(&job.building_type).unwrap_or(&1.0);
                             (ow, plot.planet_id.clone(), (bmod * 100.0).round() / 100.0)
                         };
-                        if !owner_id.is_empty() {
-                            if let Some(def_recipe) = self
+                        if !owner_id.is_empty() && self.catalog.buildings.contains_key(&job.building_type) {
+                            let def_recipe = self
                                 .catalog
                                 .recipes_by_building
                                 .get(&job.building_type)
                                 .and_then(|v| v.first())
-                                .cloned()
-                            {
-                                let bid = self.next_building_id;
-                                self.next_building_id += 1;
-                                self.buildings.insert(
-                                    bid,
-                                    BuildingInstance {
-                                        id: bid,
-                                        owner_id,
-                                        plot_id: pid,
-                                        planet_id,
-                                        building_type: job.building_type,
-                                        efficiency: eff,
-                                        recipe_id: def_recipe,
-                                        active: true,
-                                        progress: 0,
-                                        active_batch: false,
-                                        standby_ticks: 0,
-                                        idle_ticks: 0,
-                                    },
-                                );
-                                self.plots.get_mut(&pid).unwrap().building_ids.push(bid);
-                            }
+                                .cloned();
+                            let has_recipe = def_recipe.is_some();
+                            let bid = self.next_building_id;
+                            self.next_building_id += 1;
+                            self.buildings.insert(
+                                bid,
+                                BuildingInstance {
+                                    id: bid,
+                                    owner_id,
+                                    plot_id: pid,
+                                    planet_id,
+                                    building_type: job.building_type,
+                                    efficiency: eff,
+                                    recipe_id: def_recipe.unwrap_or_default(),
+                                    active: has_recipe,
+                                    progress: 0,
+                                    active_batch: false,
+                                    standby_ticks: 0,
+                                    idle_ticks: 0,
+                                },
+                            );
+                            self.plots.get_mut(&pid).unwrap().building_ids.push(bid);
                         }
                     }
                 } else {
@@ -1492,15 +1620,27 @@ impl World {
             if updated.active_batch {
                 updated.progress += 1;
                 if updated.progress >= recipe.cycle_ticks {
-                    // Produce outputs cleanly
-                    for out in &recipe.outputs {
-                        let out_qty = ((out.qty as f64) * updated.efficiency).round().max(1.0) as u32;
-                        if let Some(comp) = self.companies.get_mut(&updated.owner_id) {
-                            comp.add_ground_qty(&updated.planet_id, &out.item, out_qty as i64);
+                    // Check physical ground storage capacity before emitting outputs
+                    let add_phys: u32 = recipe
+                        .outputs
+                        .iter()
+                        .filter(|o| !self.is_instant_item(&o.item))
+                        .map(|o| ((o.qty as f64) * updated.efficiency).round().max(1.0) as u32)
+                        .fold(0u32, |acc, q| acc.saturating_add(q));
+                    let has_room = add_phys == 0
+                        || self.has_storage_room(&updated.owner_id, &updated.planet_id, "__phys__", add_phys);
+                    if has_room {
+                        for out in &recipe.outputs {
+                            let out_qty = ((out.qty as f64) * updated.efficiency).round().max(1.0) as u32;
+                            if let Some(comp) = self.companies.get_mut(&updated.owner_id) {
+                                comp.add_ground_qty(&updated.planet_id, &out.item, out_qty as i64);
+                            }
                         }
+                        updated.active_batch = false;
+                        updated.progress = 0;
+                    } else {
+                        updated.progress = recipe.cycle_ticks;
                     }
-                    updated.active_batch = false;
-                    updated.progress = 0;
                 }
             }
 
@@ -1871,6 +2011,20 @@ impl World {
             if want_qty == 0 {
                 continue;
             }
+            // Price elasticity: when ask far exceeds slow EMA or reference cost, cities naturally
+            // throttle their bid volume instead of draining the entire treasury into a monopoly.
+            let base_ref_m = to_money(self.catalog.items[item].ref_price * self.cpi).max(MONEY_SCALE);
+            let elastic_anchor = slow_p.max(base_ref_m).saturating_mul(3);
+            let want_qty = if let Some(ask_p) = ba {
+                if ask_p > elastic_anchor && elastic_anchor > 0 {
+                    let div = (ask_p / elastic_anchor).clamp(1, 16) as u32;
+                    (want_qty / div).max(1)
+                } else {
+                    want_qty
+                }
+            } else {
+                want_qty
+            };
 
             let share = weights[item] / total_w;
             let full_item_budget = ((budget as f64) * share) as Money;
@@ -2045,6 +2199,9 @@ impl World {
                 if active_orders >= MAX_ACTIVE_ORDERS_PER_COMPANY {
                     return Err((ERR_FULL, "active order limit (64) reached"));
                 }
+                if side == OrderSide::Buy && !self.has_storage_room(company_id, &station_id, &item_id, qty) {
+                    return Err((ERR_FULL, "station storage capacity exceeded"));
+                }
                 // Prevent self-crossing on the same book
                 let self_cross = match side {
                     OrderSide::Buy => self.stations[&station_id]
@@ -2182,6 +2339,9 @@ impl World {
                         ERR_INVALID_TARGET,
                         "instant items can only be traded at planetary orbital stations",
                     ));
+                }
+                if side == OrderSide::Sell && !self.has_storage_room(company_id, &sid, &item_id, amount) {
+                    return Err((ERR_FULL, "station storage capacity exceeded"));
                 }
                 // Enforce CLOB price priority: DealOrder cannot skip better-priced resting counterparty
                 // orders (closes deep-book wash-trade / EMA-poisoning attacks).
@@ -2605,30 +2765,18 @@ impl World {
                 if total_units > ship_snap.capacity() {
                     return Err((ERR_FULL, "cargo exceeds ship capacity"));
                 }
+                if total_units > 0 && !self.has_storage_room(company_id, &to, "__phys__", total_units) {
+                    return Err((ERR_FULL, "destination storage capacity exceeded"));
+                }
+                if ship_snap.fuel < route.fuel {
+                    return Err((ERR_NOT_ENOUGH_RESOURCES, "insufficient fuel in ship tank"));
+                }
 
-                let fuel_item = self
-                    .catalog
-                    .fuel_item
-                    .clone()
-                    .unwrap_or_else(|| "fuel".to_string());
-
-                // Verify company has fuel + cargo at `from`
+                // Verify company has cargo at `from`
                 {
                     let comp = &self.companies[company_id];
                     let is_st = from.starts_with("ST:");
-                    let fuel_have = if is_st {
-                        comp.station_qty(&from, &fuel_item)
-                    } else {
-                        comp.ground_qty(&from, &fuel_item)
-                    };
-                    let cargo_fuel = *clean_cargo.get(&fuel_item).unwrap_or(&0);
-                    if fuel_have < route.fuel + cargo_fuel {
-                        return Err((ERR_NOT_ENOUGH_RESOURCES, "insufficient fuel at origin"));
-                    }
                     for (it, &q) in &clean_cargo {
-                        if it == &fuel_item {
-                            continue;
-                        }
                         let have = if is_st {
                             comp.station_qty(&from, it)
                         } else {
@@ -2640,16 +2788,14 @@ impl World {
                     }
                 }
 
-                // Deduct cargo & fuel, launch ship
+                // Deduct cargo from origin and fuel from ship tank, launch ship
                 let is_st = from.starts_with("ST:");
                 let comp = self.companies.get_mut(company_id).unwrap();
                 if is_st {
-                    comp.add_station_qty(&from, &fuel_item, -(route.fuel as i64));
                     for (it, &q) in &clean_cargo {
                         comp.add_station_qty(&from, it, -(q as i64));
                     }
                 } else {
-                    comp.add_ground_qty(&from, &fuel_item, -(route.fuel as i64));
                     for (it, &q) in &clean_cargo {
                         comp.add_ground_qty(&from, it, -(q as i64));
                     }
@@ -2662,6 +2808,7 @@ impl World {
                 };
                 if let Some(ship) = comp.ships.iter_mut().find(|s| s.id == ship_id) {
                     ship.busy_until = tick + route.ticks as u64;
+                    ship.fuel = ship.fuel.saturating_sub(route.fuel);
                     ship.durability = (ship.durability - ship.size.wear_per_trip() * wear_mult).max(0.0);
                     ship.cargo = clean_cargo.clone();
                 }
@@ -2755,13 +2902,110 @@ impl World {
                         durability: 100.0,
                         location: location.clone(),
                         busy_until: 0,
+                        fuel: 0,
                         cargo: HashMap::new(),
                     });
                 }
                 Ok(())
             }
 
+            Intent::RefuelShip { ship_id, amount } => {
+                if amount == Some(0) {
+                    return Err((ERR_INVALID_ARGS, "refuel amount must be positive"));
+                }
+                let fuel_item = self
+                    .catalog
+                    .fuel_item
+                    .clone()
+                    .unwrap_or_else(|| "fuel".to_string());
+                let comp = self.companies.get_mut(company_id).unwrap();
+                let Some(idx) = comp.ships.iter().position(|s| s.id == ship_id) else {
+                    return Err((ERR_NOT_OWNER, "ship not found"));
+                };
+                if comp.ships[idx].is_busy(tick) {
+                    return Err((ERR_BUSY, "ship is in flight"));
+                }
+                let cap = comp.ships[idx].fuel_capacity();
+                let room = cap.saturating_sub(comp.ships[idx].fuel);
+                if room == 0 {
+                    return Err((ERR_INVALID_TARGET, "ship fuel tank already full"));
+                }
+                let need = amount.map(|a| a.min(room)).unwrap_or(room);
+                let loc = comp.ships[idx].location.clone();
+                if loc.starts_with("ST:") {
+                    if comp.station_qty(&loc, &fuel_item) < need {
+                        return Err((ERR_NOT_ENOUGH_RESOURCES, "insufficient fuel at station"));
+                    }
+                    comp.add_station_qty(&loc, &fuel_item, -(need as i64));
+                } else {
+                    if comp.ground_qty(&loc, &fuel_item) < need {
+                        return Err((ERR_NOT_ENOUGH_RESOURCES, "insufficient fuel on ground"));
+                    }
+                    comp.add_ground_qty(&loc, &fuel_item, -(need as i64));
+                }
+                comp.ships[idx].fuel = comp.ships[idx].fuel.saturating_add(need);
+                Ok(())
+            }
+
+            Intent::ListLand { plot_id, price } => {
+                let Some(plot) = self.plots.get(&plot_id) else {
+                    return Err((ERR_NOT_FOUND, "plot not found"));
+                };
+                if plot.owner_id.as_deref() != Some(company_id) {
+                    return Err((ERR_NOT_OWNER, "plot owned by another company"));
+                }
+                if !plot.jobs.is_empty() {
+                    return Err((ERR_BUSY, "plot has active construction jobs"));
+                }
+                if !plot.building_ids.is_empty() {
+                    return Err((ERR_INVALID_TARGET, "demolish buildings before listing plot"));
+                }
+                let pid = plot.planet_id.clone();
+                let base_px = self.planets[&pid].primary_land_price(self.cpi);
+                if price <= 0 || !price_in_band(price, base_px) {
+                    return Err((ERR_INVALID_ARGS, "land ask price outside admissible band"));
+                }
+                if self.planets[&pid].land_listings.iter().any(|l| l.plot_id == plot_id) {
+                    return Err((ERR_INVALID_TARGET, "plot already listed"));
+                }
+                let lid = self.next_order_id;
+                self.next_order_id += 1;
+                self.planets.get_mut(&pid).unwrap().land_listings.push(LandListing {
+                    listing_id: lid,
+                    plot_id,
+                    seller_id: company_id.to_string(),
+                    ask_price: price,
+                    listed_tick: tick,
+                    debt_recovery: 0,
+                });
+                Ok(())
+            }
+
+            Intent::CancelLandListing { plot_id } => {
+                let Some(plot) = self.plots.get(&plot_id) else {
+                    return Err((ERR_NOT_FOUND, "plot not found"));
+                };
+                if plot.owner_id.as_deref() != Some(company_id) {
+                    return Err((ERR_NOT_OWNER, "plot owned by another company"));
+                }
+                let pid = plot.planet_id.clone();
+                let listings = &mut self.planets.get_mut(&pid).unwrap().land_listings;
+                let Some(idx) = listings
+                    .iter()
+                    .position(|l| l.plot_id == plot_id && l.seller_id == company_id)
+                else {
+                    return Err((ERR_NOT_FOUND, "land listing not found"));
+                };
+                listings.remove(idx);
+                Ok(())
+            }
+
             Intent::PackShip { ship_id } => {
+                let fuel_item = self
+                    .catalog
+                    .fuel_item
+                    .clone()
+                    .unwrap_or_else(|| "fuel".to_string());
                 let comp = self.companies.get_mut(company_id).unwrap();
                 let Some(idx) = comp.ships.iter().position(|s| s.id == ship_id) else {
                     return Err((ERR_NOT_OWNER, "ship not found"));
@@ -2779,8 +3023,14 @@ impl World {
                 let item_id = ship.size.item_id().to_string();
                 if ship.location.starts_with("ST:") {
                     comp.add_station_qty(&ship.location, &item_id, 1);
+                    if ship.fuel > 0 {
+                        comp.add_station_qty(&ship.location, &fuel_item, ship.fuel as i64);
+                    }
                 } else {
                     comp.add_ground_qty(&ship.location, &item_id, 1);
+                    if ship.fuel > 0 {
+                        comp.add_ground_qty(&ship.location, &fuel_item, ship.fuel as i64);
+                    }
                 }
                 Ok(())
             }
@@ -2977,6 +3227,7 @@ impl World {
                             durability: 100.0,
                             location: fill.station_id.clone(),
                             busy_until: 0,
+                            fuel: sz.fuel_capacity(),
                             cargo: HashMap::new(),
                         });
                     }
@@ -2995,53 +3246,6 @@ impl World {
                 }
             } else if let Some(b) = self.companies.get_mut(&fill.buyer_id) {
                 b.add_station_qty(&fill.station_id, &fill.item_id, fill.qty as i64);
-            }
-        }
-    }
-
-    fn charge_hub_storage_rent(&mut self) {
-        let mut hub_pairs: Vec<(Option<String>, StationId)> = self
-            .systems
-            .values()
-            .map(|s| (Some(s.id.clone()), s.hub_station_id.clone()))
-            .collect();
-        if hub_pairs.is_empty() && self.stations.contains_key("ST:HUB") {
-            hub_pairs.push((Some("S1".to_string()), "ST:HUB".to_string()));
-        }
-
-        for (sys_id, hub_sid) in hub_pairs {
-            let Some(hub) = self.stations.get(&hub_sid) else {
-                continue;
-            };
-            let mut rent_collected = 0;
-            for comp in self.companies.values_mut() {
-                let Some(inv) = comp.station_inv.get(&hub_sid) else {
-                    continue;
-                };
-                let mut due = 0;
-                for (it, &qty) in inv {
-                    if qty == 0 {
-                        continue;
-                    }
-                    let px = *hub
-                        .last_trade_price
-                        .get(it)
-                        .unwrap_or(&to_money(
-                            self.catalog.items.get(it).map(|x| x.ref_price).unwrap_or(1.0),
-                        ));
-                    let val = (qty as i128 * px as i128) as Money;
-                    // Light 0.8% Hub storage rent every 12 ticks (~1.6%/day)
-                    due += bps_of(val, 80);
-                }
-                let paid = comp.cash.min(due);
-                if paid > 0 {
-                    comp.cash -= paid;
-                    rent_collected += paid;
-                }
-            }
-            if rent_collected > 0 {
-                self.ledger.total_storage_fees += rent_collected as i128;
-                self.credit_habitable_cities_for_system(sys_id.as_deref(), rent_collected);
             }
         }
     }
@@ -3648,8 +3852,11 @@ impl World {
                 land_listings: Arc::new(land_listings),
                 bank_rate_bps: p.bank.annual_rate_bps,
                 ground_store: HashMap::new(),
+                ground_storage_used: 0,
+                ground_storage_capacity: 0,
                 station_store: HashMap::new(),
                 demands,
+                last_bought: p.last_bought.clone(),
             };
             planet_templates.push((pid.clone(), p.station_id.clone(), view));
         }
@@ -4059,6 +4266,8 @@ impl World {
                 location: s.location.clone(),
                 busy_until: s.busy_until,
                 is_busy: s.is_busy(self.tick),
+                fuel: s.fuel,
+                fuel_capacity: s.fuel_capacity(),
                 cargo: s.cargo.clone(),
             })
             .collect();
@@ -4098,10 +4307,19 @@ impl World {
             if let Some(g) = comp.ground_inv.get(pid) {
                 pv.ground_store = g.clone();
             }
+            pv.ground_storage_used = comp.physical_ground_used(pid, &self.catalog);
+            pv.ground_storage_capacity = self.ground_storage_capacity(company_id, pid);
             if let Some(s) = comp.station_inv.get(sid) {
                 pv.station_store = s.clone();
             }
             planets_view.insert(pid.clone(), pv);
+        }
+
+        let mut station_storage_used = HashMap::new();
+        let mut station_storage_capacities = HashMap::new();
+        for sid in self.stations.keys() {
+            station_storage_used.insert(sid.clone(), comp.physical_station_used(sid));
+            station_storage_capacities.insert(sid.clone(), self.station_storage_capacity(sid));
         }
 
         Some(WorldSnapshot {
@@ -4121,6 +4339,8 @@ impl World {
                 sites,
                 ships,
                 station_stores: comp.station_inv.clone(),
+                station_storage_used,
+                station_storage_capacities,
                 open_orders,
             },
             systems: Arc::clone(&shared.systems),

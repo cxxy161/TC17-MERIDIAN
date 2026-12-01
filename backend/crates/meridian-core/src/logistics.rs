@@ -24,6 +24,14 @@ impl ShipSize {
         }
     }
 
+    pub fn fuel_capacity(self) -> u32 {
+        match self {
+            ShipSize::Small => 20,
+            ShipSize::Medium => 45,
+            ShipSize::Large => 100,
+        }
+    }
+
     pub fn launch_ticks(self) -> u32 {
         match self {
             ShipSize::Small => 1,
@@ -65,6 +73,10 @@ impl ShipSize {
     }
 }
 
+fn default_legacy_ship_fuel() -> u32 {
+    u32::MAX
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Ship {
     pub id: ShipId,
@@ -74,6 +86,8 @@ pub struct Ship {
     /// Current physical location ("P2", "ST:P2", or "ST:HUB"). While in flight, destination upon arrival.
     pub location: LocationId,
     pub busy_until: u64,
+    #[serde(default = "default_legacy_ship_fuel")]
+    pub fuel: u32,
     pub cargo: HashMap<ItemId, u32>,
 }
 
@@ -84,6 +98,10 @@ impl Ship {
 
     pub fn capacity(&self) -> u32 {
         self.size.capacity()
+    }
+
+    pub fn fuel_capacity(&self) -> u32 {
+        self.size.fuel_capacity()
     }
 }
 

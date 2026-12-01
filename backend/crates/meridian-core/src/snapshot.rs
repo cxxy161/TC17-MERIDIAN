@@ -82,6 +82,10 @@ pub struct ShipView {
     pub location: String,
     pub busy_until: u64,
     pub is_busy: bool,
+    #[serde(default)]
+    pub fuel: u32,
+    #[serde(default)]
+    pub fuel_capacity: u32,
     pub cargo: HashMap<ItemId, u32>,
 }
 
@@ -161,8 +165,14 @@ pub struct PlanetView {
     pub land_listings: Arc<Vec<LandListingView>>,
     pub bank_rate_bps: u32,
     pub ground_store: HashMap<ItemId, u32>,
+    #[serde(default)]
+    pub ground_storage_used: u32,
+    #[serde(default)]
+    pub ground_storage_capacity: u32,
     pub station_store: HashMap<ItemId, u32>,
     pub demands: HashMap<ItemId, u32>,
+    #[serde(default)]
+    pub last_bought: HashMap<ItemId, u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -182,6 +192,10 @@ pub struct SelfView {
     pub sites: Vec<SiteView>,
     pub ships: Vec<ShipView>,
     pub station_stores: HashMap<StationId, HashMap<ItemId, u32>>,
+    #[serde(default)]
+    pub station_storage_used: HashMap<StationId, u32>,
+    #[serde(default)]
+    pub station_storage_capacities: HashMap<StationId, u32>,
     pub open_orders: Vec<Order>,
 }
 

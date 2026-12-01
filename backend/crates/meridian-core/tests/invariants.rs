@@ -21,7 +21,7 @@ fn load_production_catalog() -> ProductionCatalog {
 fn test_production_json_loads_and_has_zero_deadlocks() {
     let catalog = load_production_catalog();
     assert_eq!(catalog.items.len(), 18);
-    assert_eq!(catalog.buildings.len(), 7);
+    assert_eq!(catalog.buildings.len(), 8);
     assert_eq!(catalog.recipes.len(), 20);
     assert_eq!(catalog.professions.len(), 3);
     assert!(catalog.recipes_by_building.contains_key("recycling_plant"));
@@ -332,7 +332,8 @@ fn test_manufacturing_recipe_switch_recycling_and_interplanetary_logistics() {
         comp.add_ground_qty("P1", "power", 160);
         comp.add_ground_qty("P1", "waste", 20);
         comp.add_ground_qty("P1", "water", 40);
-        comp.add_ground_qty("P1", "building_mat", 10);
+        comp.add_ground_qty("P1", "building_mat", 220);
+        comp.add_ground_qty("P1", "steel", 110);
     }
 
     // Build a recycling_plant on the plot and switch mine_smelter to steel_electric
@@ -1576,4 +1577,114 @@ fn test_planet_bid_order_id_persists_and_city_stock_resists_pump() {
         stock_after < stock_before,
         "city_stock should be consumed during spike (before={stock_before}, after={stock_after})"
     );
+}
+
+#[test]
+fn test_ship_fuel_tank_storage_limits_warehouse_and_list_land() {
+    let mut world = World::new_standard(load_production_catalog());
+    world
+        .spawn_company("seller".to_string(), "Seller".to_string(), true, "mining_ind", "P1", 50_000.0)
+        .unwrap();
+    world
+        .spawn_company("buyer".to_string(), "Buyer".to_string(), true, "env_recycle", "P2", 50_000.0)
+        .unwrap();
+
+    // Starter plot on P1 gives 10,000 ground storage; ST:HUB gives 5,000; ST:P1 gives 10,000.
+    assert_eq!(world.ground_storage_capacity("seller", "P1"), 10_000);
+    assert_eq!(world.station_storage_capacity("ST:HUB"), 5_000);
+    assert_eq!(world.station_storage_capacity("ST:P1"), 10_000);
+
+    // Hub storage limit blocks buy order exceeding 5,000
+    let rep_full = world.step_tick(vec![(
+        "seller".to_string(),
+        vec![Intent::CreateOrder {
+            station_id: "ST:HUB".to_string(),
+            side: OrderSide::Buy,
+            item_id: "ore".to_string(),
+            qty: 5_001,
+            price: to_money(2.0),
+        }],
+    )]);
+    assert_eq!(rep_full.rejected_intents, 1);
+
+    // RefuelShip tops up ship fuel tank from location inventory
+    let ship_id = world.companies["seller"].ships[0].id;
+    world.companies.get_mut("seller").unwrap().ships[0].fuel = 2;
+    world.companies.get_mut("seller").unwrap().add_ground_qty("P1", "fuel", 10);
+    let rep_refuel = world.step_tick(vec![(
+        "seller".to_string(),
+        vec![Intent::RefuelShip { ship_id, amount: Some(5) }],
+    )]);
+    assert_eq!(rep_refuel.rejected_intents, 0);
+    assert_eq!(world.companies["seller"].ships[0].fuel, 7);
+
+    // Refuel with amount: None fills to fuel_capacity (20 for small)
+    world.companies.get_mut("seller").unwrap().add_ground_qty("P1", "fuel", 30);
+    let rep_full_refuel = world.step_tick(vec![(
+        "seller".to_string(),
+        vec![Intent::RefuelShip { ship_id, amount: None }],
+    )]);
+    assert_eq!(rep_full_refuel.rejected_intents, 0);
+    assert_eq!(world.companies["seller"].ships[0].fuel, 20);
+
+    // Building a warehouse adds +20,000 ground capacity
+    let plot_id = world.companies["seller"].plots[0];
+    world.companies.get_mut("seller").unwrap().add_ground_qty("P1", "building_mat", 200);
+    world.companies.get_mut("seller").unwrap().add_ground_qty("P1", "steel", 100);
+    let rep_wh = world.step_tick(vec![(
+        "seller".to_string(),
+        vec![Intent::BuildFacility {
+            plot_id,
+            building_type: "warehouse".to_string(),
+        }],
+    )]);
+    assert_eq!(rep_wh.rejected_intents, 0);
+    for _ in 0..15 {
+        world.step_tick(vec![]);
+    }
+    assert_eq!(world.ground_storage_capacity("seller", "P1"), 30_000);
+
+    // ListLand requires empty plot (no buildings); buy empty plot on P1, list it, then buyer purchases it
+    let empty_slot = world
+        .planet_public_tiles("P1")
+        .unwrap()
+        .into_iter()
+        .find(|t| t.status == "unclaimed")
+        .unwrap()
+        .slot_id;
+    let rep_buy = world.step_tick(vec![(
+        "seller".to_string(),
+        vec![Intent::BuyPlot {
+            planet_id: "P1".to_string(),
+            slot_id: Some(empty_slot),
+            listing_id: None,
+        }],
+    )]);
+    assert_eq!(rep_buy.rejected_intents, 0);
+    let sell_plot_id = *world.companies["seller"].plots.last().unwrap();
+    let rep_list = world.step_tick(vec![(
+        "seller".to_string(),
+        vec![Intent::ListLand {
+            plot_id: sell_plot_id,
+            price: to_money(2_500.0),
+        }],
+    )]);
+    assert_eq!(rep_list.rejected_intents, 0);
+    let lid = world.planets["P1"]
+        .land_listings
+        .iter()
+        .find(|l| l.plot_id == sell_plot_id)
+        .unwrap()
+        .listing_id;
+    let rep_take = world.step_tick(vec![(
+        "buyer".to_string(),
+        vec![Intent::BuyPlot {
+            planet_id: "P1".to_string(),
+            slot_id: None,
+            listing_id: Some(lid),
+        }],
+    )]);
+    assert_eq!(rep_take.rejected_intents, 0);
+    assert_eq!(world.plots[&sell_plot_id].owner_id.as_deref(), Some("buyer"));
+    assert_eq!(world.conservation_error(), 0);
 }

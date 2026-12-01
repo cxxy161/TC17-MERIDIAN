@@ -255,16 +255,18 @@ export const FleetPanel: React.FC<PaneProps> = ({ openTemp }) => {
     return rows;
   }, [filteredShips, isNarrow]);
 
+  const shipFuel = activeShip?.fuel ?? 0;
+  const shipFuelCap = activeShip?.fuel_capacity ?? 20;
+
   const dispatchIssue = useMemo<string | null>(() => {
     if (!activeShip) return '未选择飞船';
     if (activeShip.is_busy) return '飞船航行中，抵达后才能调度';
     if (usableDests.length === 0) return '当前位置没有可用航线';
     if (!effectiveDest) return '没有有效目的地';
     if (totalSelected > capacity) return `超出载重（${totalSelected}/${capacity}）`;
-    if (!fuelItemId && routeFuel > 0) return '生产包未声明 fuel 标签物品，无法校验燃料储备';
-    if (fuelHave < routeFuel) return `起点燃料不足：需 ${routeFuel}，现有 ${fuelHave}`;
+    if (shipFuel < routeFuel) return `船内燃料不足：需 ${routeFuel}，当前 ${shipFuel}（请先加满燃料）`;
     return null;
-  }, [activeShip, usableDests.length, effectiveDest, totalSelected, capacity, fuelItemId, routeFuel, fuelHave]);
+  }, [activeShip, usableDests.length, effectiveDest, totalSelected, capacity, shipFuel, routeFuel]);
 
   const canRepair =
     !!activeShip &&
@@ -349,6 +351,11 @@ export const FleetPanel: React.FC<PaneProps> = ({ openTemp }) => {
               {shipRows[idx].map((ship) => {
                 const isSel = activeShip?.id === ship.id;
                 const eta = ship.is_busy ? Math.max(0, ship.busy_until - world.tick) : 0;
+                const cargoEntries = Object.entries(ship.cargo ?? {}).filter(([, q]) => (q || 0) > 0);
+                const cargoSum = cargoEntries.reduce((acc, [, q]) => acc + (q || 0), 0);
+                const cargoText = cargoEntries.length > 0
+                  ? cargoEntries.slice(0, 2).map(([id, q]) => `${catalog.itemName(id)}×${q}`).join(' ') + (cargoEntries.length > 2 ? ` 等${cargoSum}件` : '')
+                  : '';
                 return (
                   <div
                     key={ship.id}
@@ -356,7 +363,7 @@ export const FleetPanel: React.FC<PaneProps> = ({ openTemp }) => {
                       setSelectedShipId(ship.id);
                       setCargoDraft({});
                     }}
-                    className={`metric-card h-[52px] flex flex-col justify-center gap-0.5 cursor-pointer ${
+                    className={`metric-card min-h-[54px] flex flex-col justify-center gap-0.5 cursor-pointer ${
                       isSel ? 'border-sky-400/70 bg-sky-500/5' : 'hover:border-slate-600'
                     }`}
                   >
@@ -373,9 +380,14 @@ export const FleetPanel: React.FC<PaneProps> = ({ openTemp }) => {
                     <div className="flex justify-between gap-1 text-[11px] text-slate-400 mono">
                       <span className="truncate">{world.locationLabel(ship.location)}</span>
                       <span className="shrink-0">
-                        耐久 {ship.durability.toFixed(0)}% · 载重 {ship.capacity}
+                        油 {ship.fuel ?? 0}/{ship.fuel_capacity ?? 20} · 耐久 {ship.durability.toFixed(0)}% · 载 {ship.capacity}
                       </span>
                     </div>
+                    {ship.is_busy && (
+                      <div className="text-[10px] text-sky-300/90 truncate mono">
+                        {cargoText ? `载货: ${cargoText}` : '空载航行'}
+                      </div>
+                    )}
                   </div>
                 );
               })}
@@ -442,6 +454,22 @@ export const FleetPanel: React.FC<PaneProps> = ({ openTemp }) => {
               </div>
 
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
+                <span className="text-slate-400">燃料</span>
+                <strong className={shipFuel === 0 ? 'text-rose-300' : 'text-sky-300'}>
+                  {shipFuel} / {shipFuelCap}
+                </strong>
+                {!activeShip.is_busy && shipFuel < shipFuelCap && (
+                  <button
+                    type="button"
+                    disabled={fuelHave <= 0}
+                    onClick={() => void sendIntent({ RefuelShip: { ship_id: activeShip.id, amount: null } })}
+                    title={fuelHave <= 0 ? '当前停靠点仓库无燃料' : `从停靠点仓库加满燃料（最多补充 ${Math.min(fuelHave, shipFuelCap - shipFuel)}）`}
+                    className="pill-btn py-0 text-[10px] text-sky-300 border-sky-500/40 disabled:opacity-40"
+                  >
+                    加满燃料
+                  </button>
+                )}
+                <span className="text-slate-600">|</span>
                 <span className="text-slate-400">耐久</span>
                 <strong className={durability < 30 ? 'text-rose-300' : 'text-slate-200'}>
                   {durability.toFixed(1)}%
@@ -479,8 +507,26 @@ export const FleetPanel: React.FC<PaneProps> = ({ openTemp }) => {
               </div>
 
               {activeShip.is_busy ? (
-                <div className="text-[11px] text-amber-300/90 py-2">
-                  飞船正在航行（剩余 {activeEta} 回合），抵达目的地卸货后方可再次调度。
+                <div className="space-y-1.5 py-1.5">
+                  <div className="text-[11px] text-amber-300/90">
+                    飞船正在前往 {world.locationLabel(activeShip.location)}（剩余 {activeEta} 回合），抵达卸货后方可再次调度。
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {Object.entries(activeShip.cargo ?? {}).filter(([, q]) => (q || 0) > 0).length === 0 ? (
+                      <span className="text-[10.5px] text-slate-500">当前空载航行</span>
+                    ) : (
+                      Object.entries(activeShip.cargo ?? {})
+                        .filter(([, q]) => (q || 0) > 0)
+                        .map(([itemId, qty]) => (
+                          <span
+                            key={itemId}
+                            className="px-2 py-0.5 bg-[#252e3b] border border-slate-700 rounded-sm text-[10.5px] text-slate-200 mono"
+                          >
+                            {catalog.itemName(itemId)} × {qty}
+                          </span>
+                        ))
+                    )}
+                  </div>
                 </div>
               ) : (
                 <>

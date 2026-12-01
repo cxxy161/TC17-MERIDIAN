@@ -470,8 +470,10 @@ pub fn decide_npc_intents_with_memory(
             .unwrap_or(ref_p)
             .max(0.01);
         let mut val = last_p.min(ref_p * 6.0);
+        let mut has_any_bid = false;
         if let Some(q) = q_opt {
             if let Some(bb) = q.best_bid {
+                has_any_bid = true;
                 let bb_f = from_money(bb);
                 val = val.max(bb_f.min(ref_p * 8.0).min(last_p * 2.5));
             }
@@ -483,6 +485,7 @@ pub fn decide_npc_intents_with_memory(
                 }
                 if let Some(pq) = snap.quotes.get(p_sid).and_then(|m| m.get(item_id)) {
                     if let Some(pbb) = pq.best_bid {
+                        has_any_bid = true;
                         let pbb_f = from_money(pbb);
                         let p_last = from_money(pq.last_price).max(ref_p);
                         val = val.max(pbb_f.min(ref_p * 8.0).min(p_last * 2.5) * 0.85);
@@ -491,10 +494,20 @@ pub fn decide_npc_intents_with_memory(
             }
             if let Some(hq) = snap.quotes.get(home_hub.as_str()).and_then(|m| m.get(item_id)) {
                 if let Some(hbb) = hq.best_bid {
+                    has_any_bid = true;
                     let h_last = from_money(hq.last_price).max(ref_p);
                     val = val.max(from_money(hbb).min(ref_p * 8.0).min(h_last * 2.5) * 0.88);
                 }
             }
+        }
+        let has_planet_demand = snap
+            .planets
+            .values()
+            .any(|p| p.demands.get(item_id).copied().unwrap_or(0) > 0);
+        if has_planet_demand && q_opt.is_some_and(|q| q.best_ask.is_none()) {
+            val = val.max(ref_p * 1.8);
+        } else if !has_any_bid && !has_planet_demand {
+            val *= 0.20;
         }
         val.max(0.01)
     };
@@ -597,6 +610,7 @@ pub fn decide_npc_intents_with_memory(
         let mut best_rid: Option<&str> = None;
         let mut best_score = f64::NEG_INFINITY;
         let mut best_margin = 0.0;
+        let mut best_missing_inputs = 0usize;
         let mut best_all_glutted = false;
         let mut best_unit_costs: Vec<(String, f64)> = Vec::new();
 
@@ -773,6 +787,7 @@ pub fn decide_npc_intents_with_memory(
                 best_score = score;
                 best_rid = Some(rid.as_str());
                 best_margin = margin;
+                best_missing_inputs = missing_inputs;
                 best_all_glutted = all_outputs_glutted;
                 best_unit_costs.clear();
                 let unit_cost = in_cost / total_out_units.max(1.0);
@@ -795,9 +810,9 @@ pub fn decide_npc_intents_with_memory(
         // Track chronic unprofitability / glut for active industry switching
         let loss_count = {
             let loss_counter = mem.building_loss_ticks.entry(bld.id).or_insert(0);
-            if best_all_glutted || best_margin < -0.05 {
+            if best_all_glutted || best_margin < -0.05 || (best_missing_inputs > 0 && bld.idle_ticks >= 6) {
                 *loss_counter = loss_counter.saturating_add(1);
-            } else if want_active && best_margin > 0.02 {
+            } else if want_active && best_margin > 0.02 && best_missing_inputs == 0 {
                 *loss_counter = loss_counter.saturating_sub(2);
             }
             *loss_counter
@@ -1619,6 +1634,21 @@ pub fn decide_npc_intents_with_memory(
                 .unwrap_or(0),
             None => u32::MAX,
         };
+        if ship.fuel < ship.fuel_capacity / 2 && fuel_have > 0 && intents.len() < MAX_INTENTS_PER_TICK {
+            let need = ship.fuel_capacity.saturating_sub(ship.fuel).min(fuel_have);
+            if need > 0 {
+                if let Some(fit) = fuel_item {
+                    *loc_used_this_tick
+                        .entry((ship.location.clone(), fit.to_string()))
+                        .or_insert(0) += need;
+                }
+                intents.push(Intent::RefuelShip {
+                    ship_id: ship.id,
+                    amount: Some(need),
+                });
+                continue;
+            }
+        }
         let adj_fuel_req = |base_f: u32, from: &str, to: &str| -> u32 {
             let is_surface_hop =
                 from.strip_prefix("ST:") == Some(to) || to.strip_prefix("ST:") == Some(from);
@@ -1651,13 +1681,8 @@ pub fn decide_npc_intents_with_memory(
                 if ship.location != *home_pid && home_g_rep >= rep_need {
                     if let Some((_, bf)) = snap.route_cost(&ship.location, home_pid) {
                         let f = adj_fuel_req(bf, &ship.location, home_pid);
-                        let extra_f = if !loc_is_st && fuel_have > f + 1 { 1 } else { 0 };
-                        if fuel_have >= f + extra_f {
-                            let pack = fuel_item
-                                .filter(|_| extra_f > 0)
-                                .map(|fit| vec![(fit.to_string(), extra_f)])
-                                .unwrap_or_default();
-                            repair_shuttle = Some((home_pid.as_str(), f, pack));
+                        if ship.fuel >= f {
+                            repair_shuttle = Some((home_pid.as_str(), f, Vec::new()));
                         }
                     }
                 } else if ship.location == *home_pid && home_st_rep >= rep_need {
@@ -1667,29 +1692,14 @@ pub fn decide_npc_intents_with_memory(
                             .route_cost(&home_sid, home_pid)
                             .map(|r| adj_fuel_req(r.1, &home_sid, home_pid))
                             .unwrap_or(2);
-                        let extra_f = if fuel_have > f + ret_f { ret_f } else if fuel_have > f + 1 { 1 } else { 0 };
-                        if fuel_have >= f + extra_f {
-                            let pack = fuel_item
-                                .filter(|_| extra_f > 0)
-                                .map(|fit| vec![(fit.to_string(), extra_f)])
-                                .unwrap_or_default();
-                            repair_shuttle = Some((home_sid.as_str(), f, pack));
+                        if ship.fuel >= f + ret_f {
+                            repair_shuttle = Some((home_sid.as_str(), f, Vec::new()));
                         }
                     }
                 }
             }
         }
-        if let Some((dest, req_f, cargo)) = repair_shuttle {
-            if let Some(fit) = fuel_item {
-                let cargo_f: u32 = cargo
-                    .iter()
-                    .filter(|(k, _)| k == fit)
-                    .map(|(_, q)| *q)
-                    .sum();
-                *loc_used_this_tick
-                    .entry((ship.location.clone(), fit.to_string()))
-                    .or_insert(0) += req_f + cargo_f;
-            }
+        if let Some((dest, _req_f, cargo)) = repair_shuttle {
             intents.push(Intent::DispatchShip {
                 ship_id: ship.id,
                 from: ship.location.clone(),
@@ -1720,7 +1730,7 @@ pub fn decide_npc_intents_with_memory(
             } else {
                 0
             };
-            if fuel_have < fuel_req + home_land_f {
+            if ship.fuel < fuel_req + home_land_f {
                 continue;
             }
 

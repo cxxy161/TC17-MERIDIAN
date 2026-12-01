@@ -127,6 +127,7 @@ export interface PlanetSummary {
   city_level?: number;
   city_capacity?: number;
   demands: Record<string, number>;
+  last_bought?: Record<string, number>;
 }
 
 export interface LeaderboardRow {
@@ -138,6 +139,7 @@ export interface LeaderboardRow {
   plots_count: number;
   buildings_count: number;
   ships_count: number;
+  ships_by_size?: ShipCountsView;
   open_orders_count: number;
 }
 
@@ -240,6 +242,8 @@ export interface ShipView {
   location: string;
   busy_until: number;
   is_busy: boolean;
+  fuel?: number;
+  fuel_capacity?: number;
   cargo: Record<string, number>;
 }
 
@@ -308,8 +312,11 @@ export interface PlanetView {
   land_listings: LandListingView[];
   bank_rate_bps: number;
   ground_store: Record<string, number>;
+  ground_storage_used?: number;
+  ground_storage_capacity?: number;
   station_store: Record<string, number>;
   demands: Record<string, number>;
+  last_bought?: Record<string, number>;
 }
 
 export interface OrderSnapshot {
@@ -341,6 +348,8 @@ export interface WorldSnapshot {
     sites?: SiteView[];
     ships: ShipView[];
     station_stores: Record<string, Record<string, number>>;
+    station_storage_used?: Record<string, number>;
+    station_storage_capacities?: Record<string, number>;
     open_orders: OrderSnapshot[];
   };
   planets: Record<string, PlanetView>;
@@ -513,6 +522,9 @@ export type IntentPayload =
   | { BuyPlot: { planet_id: string; slot_id: number | null; listing_id: number | null } }
   | { DispatchShip: { ship_id: number; from: string; to: string; cargo: Array<[string, number]> } }
   | { RepairShip: { ship_id: number } }
+  | { RefuelShip: { ship_id: number; amount: number | null } }
+  | { ListLand: { plot_id: number; price: number } }
+  | { CancelLandListing: { plot_id: number } }
   | { DeployShip: { location: string; ship_type: string; qty: number } }
   | { PackShip: { ship_id: number } }
   | { BankOp: { planet_id: string; op: 'deposit' | 'withdraw' | 'borrow' | 'repay'; amount: number } };

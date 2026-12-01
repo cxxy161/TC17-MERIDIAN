@@ -50,6 +50,7 @@ export const CargoPanel: React.FC<PaneProps> = ({ params, setParams, openTemp })
 
   const location = locationId ? world.locationById.get(locationId) : undefined;
   const hubStationId = useMemo(() => world.stations.find((s) => s.isHub)?.id ?? null, [world.stations]);
+  const snapshot = useGameStore((s) => s.state?.player_snapshot ?? null);
 
   const locationOptions = useMemo<PickerOption[]>(
     () =>
@@ -161,6 +162,21 @@ export const CargoPanel: React.FC<PaneProps> = ({ params, setParams, openTemp })
     return { items, qty, value };
   }, [rows]);
 
+  const storageInfo = useMemo(() => {
+    if (!location || !snapshot) return null;
+    if (location.kind === 'planet') {
+      const pv = snapshot.planets[location.id];
+      if (!pv) return null;
+      return {
+        used: pv.ground_storage_used ?? totals.qty,
+        cap: pv.ground_storage_capacity ?? 0,
+      };
+    }
+    const used = snapshot.company.station_storage_used?.[location.id] ?? totals.qty;
+    const cap = snapshot.company.station_storage_capacities?.[location.id] ?? (location.isHub ? 5000 : 10000);
+    return { used, cap };
+  }, [location, snapshot, totals.qty]);
+
   const picker = (
     <SearchSelect
       options={locationOptions}
@@ -179,7 +195,20 @@ export const CargoPanel: React.FC<PaneProps> = ({ params, setParams, openTemp })
         {picker}
         {location && (
           <span className="text-[10px] text-slate-400">
-            {location.kind === 'planet' ? '地表仓库' : location.isHub ? '中心枢纽仓库' : '轨道站仓库'}
+            {location.kind === 'planet' ? '地表仓库' : location.isHub ? '中心枢纽仓库 (固定上限)' : '轨道站仓库 (固定上限)'}
+          </span>
+        )}
+        {storageInfo && storageInfo.cap > 0 && (
+          <span
+            className={`text-[10px] mono px-1.5 py-[1px] rounded-sm border ${
+              storageInfo.used >= storageInfo.cap
+                ? 'text-rose-300 border-rose-500/40 bg-rose-500/10'
+                : storageInfo.used >= storageInfo.cap * 0.85
+                  ? 'text-amber-300 border-amber-500/35 bg-amber-500/10'
+                  : 'text-sky-300 border-sky-500/25 bg-sky-500/10'
+            }`}
+          >
+            库容 {storageInfo.used.toLocaleString()} / {storageInfo.cap.toLocaleString()}
           </span>
         )}
         <span className="ml-auto text-[10px] mono text-emerald-400">

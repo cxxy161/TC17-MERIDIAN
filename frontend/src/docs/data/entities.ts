@@ -73,7 +73,9 @@ export const ENTITY_ENTRIES: DocEntry[] = [
           { name: 'wasteBacklog', type: 'number', desc: '城市待消纳垃圾堆积量（`recycling_plant` 生产时可直接消纳并赚取处置凭证）' },
           { name: 'primaryLandPrice', type: 'number | null', desc: '当前一手未认领空地单价（信用点）；无空地时为 `null`' },
           { name: 'bankRatePct', type: 'number', desc: '本星央行当前年化基准贷款利率（百分数，如 `4.5` 表示 4.5%）' },
-          { name: 'groundStore', type: 'Store', desc: '本公司在该行星地面仓库的只读视图（无容量上限）' },
+          { name: 'groundStorageUsed', type: 'number', desc: '本公司在该行星地面仓库当前已用物理库容（不含电力/处置凭证）' },
+          { name: 'groundStorageCapacity', type: 'number', desc: '本公司在该行星地面仓库的总容量上限（每块自有地 `10,000` + 每座完工 `warehouse` 仓库 `+20,000`）' },
+          { name: 'groundStore', type: 'Store', desc: '本公司在该行星地面仓库的只读视图' },
           { name: 'stationStore', type: 'Store', desc: '本公司在对应轨道站 `stationId` 的只读库存视图（等价于 `Game.stations[planet.stationId].store`）' },
           { name: 'demands', type: 'Record<string, { qty: number }>', desc: '本 tick 城市对各消费品的理论需求量字典' },
           {
@@ -86,7 +88,7 @@ export const ENTITY_ENTRIES: DocEntry[] = [
       {
         kind: 'note',
         level: 'info',
-        text: '`groundStore` 与 `stationStore` 的 `getCapacity()` 和 `getFreeCapacity()` 均返回 `null`（星球地面仓与行星轨道站仓不设容量上限）。',
+        text: '行星地面仓按**自有地块数 × 10,000 + 已完工 `warehouse` 数量 × 20,000** 限容；近地轨道站固定限容 **10,000**（不可扩容）；中心枢纽站 `ST:HUB` 固定限容 **5,000**。',
       },
       {
         kind: 'example',
@@ -130,13 +132,15 @@ export const ENTITY_ENTRIES: DocEntry[] = [
           { name: 'id', type: 'string', desc: '空间站 ID，如 `\'ST:P2\'` 或 `\'ST:HUB\'`' },
           { name: 'systemId', type: 'string', desc: '所属恒星系 ID' },
           { name: 'planetId', type: 'string | null', desc: '绑定的行星 ID（中心枢纽站为 `null`）' },
-          { name: 'store', type: 'Store', desc: '本公司在该空间站的只读库存视图（`getCapacity()` 恒为 `null`）' },
+          { name: 'storageUsed', type: 'number', desc: '本公司在该空间站当前已用物理库容' },
+          { name: 'storageCapacity', type: 'number', desc: '本公司在该空间站的固定容量上限（行星轨道站 `10,000`，枢纽站 `5,000`）' },
+          { name: 'store', type: 'Store', desc: '本公司在该空间站的只读库存视图' },
         ],
       },
       {
         kind: 'note',
-        level: 'warn',
-        text: '枢纽站 `ST:HUB` 的存货每 `12` 个 tick 会按估值收取 **0.8%** 仓租；各行星轨道站（`ST:P*`）仓储免费。',
+        level: 'info',
+        text: '所有空间站均免费仓储（已取消枢纽站仓租），但设有固定库容上限：中心枢纽站 `ST:HUB` 为 **5,000** 件，各行星轨道站（`ST:P*`）为 **10,000** 件，且不可通过建筑扩容。',
       },
       {
         kind: 'example',
@@ -191,6 +195,8 @@ export const ENTITY_ENTRIES: DocEntry[] = [
         title: '实例方法（Methods）',
         rows: [
           { signature: 'plot.build(buildingType: string)', returns: 'RetCode', desc: '在本地块发起建造一座指定类型的新建筑', id: 'Plot.build' },
+          { signature: 'plot.listForSale(price: number)', returns: 'RetCode', desc: '将空闲自有地块挂牌出售到星球二级土地市场', id: 'Plot.listForSale' },
+          { signature: 'plot.cancelListing()', returns: 'RetCode', desc: '撤回本地块的土地挂牌', id: 'Plot.cancelListing' },
         ],
       },
       {
@@ -215,8 +221,113 @@ export const ENTITY_ENTRIES: DocEntry[] = [
         kind: 'links',
         items: [
           { label: 'Plot.build', id: 'Plot.build' },
+          { label: 'Plot.listForSale', id: 'Plot.listForSale' },
+          { label: 'Plot.cancelListing', id: 'Plot.cancelListing' },
           { label: 'Building', id: 'Building' },
           { label: 'ConstructionSite', id: 'ConstructionSite' },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'Plot.listForSale',
+    title: 'listForSale',
+    group: '实体与数据结构',
+    parent: 'Plot',
+    kind: '方法',
+    summary: '将空闲的自有地块按指定价格挂牌到星球二级土地市场出售',
+    keywords: 'Plot.listForSale 卖地 挂牌 二手土地 market landListings',
+    blocks: [
+      {
+        kind: 'prose',
+        text: '将名下空闲地块（无已完工建筑、无在建工地）按固定信用点价格挂牌到所属行星的 `landListings`。若地块已在挂牌中，可重复调用更新挂牌价。',
+      },
+      {
+        kind: 'syntax',
+        code: 'plot.listForSale(price: number): RetCode',
+      },
+      {
+        kind: 'params',
+        rows: [
+          { name: 'price', type: 'number', required: 'required', desc: '挂牌售价（信用点，必须大于 0）' },
+        ],
+      },
+      {
+        kind: 'returns',
+        type: 'RetCode',
+        desc: '返回 `OK` 表示挂牌请求已入队；否则返回负数错误码',
+      },
+      {
+        kind: 'errors',
+        rows: [
+          { code: 'ERR_INVALID_ARGS', when: '`price` 不是合法正数' },
+          { code: 'ERR_NOT_OWNER', when: '地块不属于本公司' },
+          { code: 'ERR_BUSY', when: '地块上仍有未拆除建筑或正在施工的工地' },
+          { code: 'ERR_FULL', when: '本 tick 写操作配额已满' },
+        ],
+      },
+      {
+        kind: 'settlement',
+        items: [
+          '落账阶段写入行星 `landListings`；成交前地块仍计入本公司资产与地面基础库容，成交后立即转移所有权并结算货款。',
+        ],
+      },
+      {
+        kind: 'links',
+        items: [
+          { label: 'Plot', id: 'Plot' },
+          { label: 'Plot.cancelListing', id: 'Plot.cancelListing' },
+          { label: 'Game.map.listLand', id: 'Game.map.listLand' },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'Plot.cancelListing',
+    title: 'cancelListing',
+    group: '实体与数据结构',
+    parent: 'Plot',
+    kind: '方法',
+    summary: '撤回本地块在星球二级土地市场上的挂牌',
+    keywords: 'Plot.cancelListing 撤单 取消卖地 挂牌',
+    blocks: [
+      {
+        kind: 'prose',
+        text: '撤回该地块当前活跃的卖地挂牌；等价于 `Game.map.cancelLandListing(plot.id)`。',
+      },
+      {
+        kind: 'syntax',
+        code: 'plot.cancelListing(): RetCode',
+      },
+      {
+        kind: 'params',
+        rows: [],
+      },
+      {
+        kind: 'returns',
+        type: 'RetCode',
+        desc: '返回 `OK` 表示撤单请求已入队；否则返回负数错误码',
+      },
+      {
+        kind: 'errors',
+        rows: [
+          { code: 'ERR_NOT_OWNER', when: '地块不属于本公司' },
+          { code: 'ERR_NOT_FOUND', when: '该地块当前没有活跃的卖地挂牌' },
+          { code: 'ERR_FULL', when: '本 tick 写操作配额已满' },
+        ],
+      },
+      {
+        kind: 'settlement',
+        items: [
+          '落账阶段从行星 `landListings` 移除对应挂牌；若同一 tick 该地块已被他人抢先拍下，将返回 `ERR_NOT_FOUND` 或 `ERR_NOT_OWNER`。',
+        ],
+      },
+      {
+        kind: 'links',
+        items: [
+          { label: 'Plot', id: 'Plot' },
+          { label: 'Plot.listForSale', id: 'Plot.listForSale' },
+          { label: 'Game.map.cancelLandListing', id: 'Game.map.cancelLandListing' },
         ],
       },
     ],
@@ -589,10 +700,12 @@ export const ENTITY_ENTRIES: DocEntry[] = [
           { name: 'id', type: 'string', desc: '飞船 ID（十进制数字字符串）' },
           { name: 'size', type: '\'small\' | \'medium\' | \'large\'', desc: '船型级别（地面 ↔ 轨道起降油耗/耗时与修船零件呈 1 / 2 / 4 倍）' },
           { name: 'capacity', type: 'number', desc: '货舱总件数容量上限' },
+          { name: 'fuel', type: 'number', desc: '飞船独立燃料舱当前剩余燃料量' },
+          { name: 'fuelCapacity', type: 'number', desc: '飞船燃料舱容量上限（小船 `20` / 中船 `45` / 大船 `100`）' },
           { name: 'durability', type: 'number', desc: '船体当前耐久（`0 ~ 100`；降至 `0` 时航行耗时翻倍）' },
           { name: 'location', type: 'string', desc: '当前位置 ID（航行中保留出发地，到达后更新为终点 `to`）' },
           { name: 'busyUntil', type: 'number', desc: '最近一趟航行的预计到达 tick；到站后**不主动清零**，空闲判据请始终使用 `isBusy`' },
-          { name: 'isBusy', type: 'boolean', desc: '是否正在航行途中（仅 `!ship.isBusy` 时才可派船或修船）' },
+          { name: 'isBusy', type: 'boolean', desc: '是否正在航行途中（仅 `!ship.isBusy` 时才可派船、加油或修船）' },
           { name: 'store', type: 'Store', desc: '当前在途货舱库存（到站卸货后自动清空，静态时通常全 `0`）' },
         ],
       },
@@ -600,7 +713,8 @@ export const ENTITY_ENTRIES: DocEntry[] = [
         kind: 'methods',
         title: '实例方法（Methods）',
         rows: [
-          { signature: 'ship.dispatch(to: string, cargo?: Record<string, number>)', returns: 'RetCode', desc: '从当前位置 `ship.location` 起飞，将指定混装货物或空船运往目的地 `to`', id: 'Ship.dispatch' },
+          { signature: 'ship.dispatch(to: string, cargo?: Record<string, number>)', returns: 'RetCode', desc: '从当前位置 `ship.location` 起飞，消耗飞船独立燃料舱并将货物运往目的地 `to`', id: 'Ship.dispatch' },
+          { signature: 'ship.refuel(amount?: number)', returns: 'RetCode', desc: '从当前位置仓库抽取 `fuel` 补充飞船燃料舱，省略参数时默认加满', id: 'Ship.refuel' },
           { signature: 'ship.repair()', returns: 'RetCode', desc: '消耗当前位置的 `daily_goods` 将飞船耐久恢复至 100', id: 'Ship.repair' },
           { signature: 'ship.pack()', returns: 'RetCode', desc: '将空载且满耐久的空闲货船拆解打包回当前位置的仓库物品库存', id: 'Ship.pack' },
         ],
@@ -610,6 +724,7 @@ export const ENTITY_ENTRIES: DocEntry[] = [
         items: [
           { label: 'Game.ships', id: 'Game.ships' },
           { label: 'Ship.dispatch', id: 'Ship.dispatch' },
+          { label: 'Ship.refuel', id: 'Ship.refuel' },
           { label: 'Ship.repair', id: 'Ship.repair' },
           { label: 'Ship.pack', id: 'Ship.pack' },
         ],
@@ -818,6 +933,71 @@ export const ENTITY_ENTRIES: DocEntry[] = [
           { label: 'Ship', id: 'Ship' },
           { label: 'Ship.repair', id: 'Ship.repair' },
           { label: 'Game.deployShip', id: 'Game.deployShip' },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'Ship.refuel',
+    title: 'refuel',
+    group: '实体与数据结构',
+    parent: 'Ship',
+    kind: '方法',
+    summary: '从飞船所在位置仓库补充独立燃料舱，未传数量时默认加满至 fuelCapacity',
+    keywords: 'Ship.refuel 加油 燃料舱 fuel fuelCapacity',
+    blocks: [
+      {
+        kind: 'prose',
+        text: '飞船起飞消耗自身独立燃料舱 `ship.fuel`，不再每次从起飞地仓库现扣。调用 `ship.refuel(amount?)` 可从当前停靠点（行星地面仓或空间站）抽取 `fuel` 补充飞船油箱；省略 `amount` 或传 `null/undefined` 时自动按油箱缺口与可用库存尽量加满。',
+      },
+      {
+        kind: 'syntax',
+        code: 'ship.refuel(amount?: number): RetCode',
+      },
+      {
+        kind: 'params',
+        rows: [
+          { name: 'amount', type: 'number', required: 'optional', desc: '期望加注的燃料单位数（正整数）；省略则自动补满' },
+        ],
+      },
+      {
+        kind: 'returns',
+        type: 'RetCode',
+        desc: '返回 `OK` 表示加油意图已入队；否则返回负数错误码',
+      },
+      {
+        kind: 'errors',
+        rows: [
+          { code: 'ERR_NOT_OWNER', when: '飞船不属于本公司' },
+          { code: 'ERR_BUSY', when: '飞船正在航行中或本 tick 已被指派航行 / 打包' },
+          { code: 'ERR_INVALID_ARGS', when: '传入的 `amount` 不是正整数' },
+          { code: 'ERR_INVALID_TARGET', when: '油箱已满，无需补充' },
+          { code: 'ERR_NOT_ENOUGH_RESOURCES', when: '当前停靠点仓库没有可用的 `fuel`（指定 `amount` 时库存不足）' },
+          { code: 'ERR_FULL', when: '本 tick 写操作配额已满' },
+        ],
+      },
+      {
+        kind: 'settlement',
+        items: [
+          '在同一个 tick 内先调用 `ship.refuel()` 再调用 `ship.dispatch()` 时，调度校验会自动计入同 tick 即将加注的燃料量。',
+        ],
+      },
+      {
+        kind: 'example',
+        caption: '低油量时自动补满燃料再起飞',
+        code: `module.exports.loop = function () {
+  for (const s of Object.values(Game.ships)) {
+    if (!s.isBusy && s.fuel < s.fuelCapacity * 0.5) {
+      s.refuel();
+    }
+  }
+};`,
+      },
+      {
+        kind: 'links',
+        items: [
+          { label: 'Ship', id: 'Ship' },
+          { label: 'Ship.dispatch', id: 'Ship.dispatch' },
         ],
       },
     ],

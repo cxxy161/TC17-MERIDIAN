@@ -174,11 +174,22 @@ pub enum Intent {
         slot_id: Option<SlotId>,
         listing_id: Option<ListingId>,
     },
+    ListLand {
+        plot_id: PlotId,
+        price: Money,
+    },
+    CancelLandListing {
+        plot_id: PlotId,
+    },
     DispatchShip {
         ship_id: ShipId,
         from: LocationId,
         to: LocationId,
         cargo: Vec<(ItemId, u32)>,
+    },
+    RefuelShip {
+        ship_id: ShipId,
+        amount: Option<u32>,
     },
     RepairShip {
         ship_id: ShipId,

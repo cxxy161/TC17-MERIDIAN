@@ -86,6 +86,7 @@ export const DemandPanel: React.FC<PaneProps> = ({ params, setParams, openTemp }
       const def = catalog.item(itemId);
       const ticker = stationId ? world.ticker(stationId, itemId) : undefined;
       const stock = stationStock.get(itemId) ?? 0;
+      const bought = planet.last_bought?.[itemId] ?? 0;
       return {
         itemId,
         name: catalog.itemName(itemId),
@@ -94,7 +95,7 @@ export const DemandPanel: React.FC<PaneProps> = ({ params, setParams, openTemp }
         bid: ticker?.best_bid ?? null,
         last: ticker?.last_price ?? null,
         stock,
-        gap: Math.max(0, qty - stock),
+        gap: Math.max(0, qty - bought),
       };
     });
   }, [planet, catalog, world, stationId, stationStock]);
@@ -274,7 +275,7 @@ export const DemandPanel: React.FC<PaneProps> = ({ params, setParams, openTemp }
             <span className="text-right">本回合需求</span>
             <span className="text-right">本地买一 / 最新</span>
             <span className="text-right">我的站内仓</span>
-            <span className="text-right">缺口</span>
+            <span className="text-right" title="城市本回合实际未购齐数量（需求 - 本回合实际购得）">城市缺口</span>
             <span className="text-right">操作</span>
           </div>
 

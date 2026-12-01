@@ -316,9 +316,9 @@
       "name": "能源水站",
       "profession": "env_recycle",
       "slots_used": 1,
-      "build_ticks": 6,
+      "build_ticks": 10,
       "standby_power": 0,
-      "build_cost": [{ "item": "building_mat", "qty": 6 }],
+      "build_cost": [{ "item": "building_mat", "qty": 140 }],
       "description": "集成光伏发电、燃料发电、采水、电解制氧与合成燃料。"
     },
     {
@@ -326,9 +326,12 @@
       "name": "生态回收中心",
       "profession": "env_recycle",
       "slots_used": 1,
-      "build_ticks": 8,
+      "build_ticks": 16,
       "standby_power": 1,
-      "build_cost": [{ "item": "building_mat", "qty": 8 }],
+      "build_cost": [
+        { "item": "building_mat", "qty": 200 },
+        { "item": "steel", "qty": 100 }
+      ],
       "description": "处理城市废料赚清运凭证，并副产净水、生物纤维与矿石。"
     },
     {
@@ -336,9 +339,9 @@
       "name": "生态温室",
       "profession": "agri_bio",
       "slots_used": 1,
-      "build_ticks": 6,
+      "build_ticks": 10,
       "standby_power": 1,
-      "build_cost": [{ "item": "building_mat", "qty": 6 }],
+      "build_cost": [{ "item": "building_mat", "qty": 140 }],
       "description": "培育生物作物并裂解高碳生物纤维。"
     },
     {
@@ -346,9 +349,12 @@
       "name": "生活消费工坊",
       "profession": "agri_bio",
       "slots_used": 1,
-      "build_ticks": 8,
+      "build_ticks": 16,
       "standby_power": 1,
-      "build_cost": [{ "item": "building_mat", "qty": 8 }],
+      "build_cost": [
+        { "item": "building_mat", "qty": 200 },
+        { "item": "steel", "qty": 120 }
+      ],
       "description": "生产基础口粮、营养饮料与基础衣物。"
     },
     {
@@ -356,9 +362,12 @@
       "name": "矿业冶炼厂",
       "profession": "mining_ind",
       "slots_used": 1,
-      "build_ticks": 8,
+      "build_ticks": 18,
       "standby_power": 1,
-      "build_cost": [{ "item": "building_mat", "qty": 8 }],
+      "build_cost": [
+        { "item": "building_mat", "qty": 220 },
+        { "item": "steel", "qty": 140 }
+      ],
       "description": "开采基础矿石并支持碳还原/纯电弧双工艺炼钢。"
     },
     {
@@ -366,9 +375,12 @@
       "name": "结构与日用厂",
       "profession": "mining_ind",
       "slots_used": 1,
-      "build_ticks": 8,
+      "build_ticks": 18,
       "standby_power": 1,
-      "build_cost": [{ "item": "building_mat", "qty": 8 }],
+      "build_cost": [
+        { "item": "building_mat", "qty": 240 },
+        { "item": "steel", "qty": 160 }
+      ],
       "description": "生产结构建材与日用工具(兼维修件)。"
     },
     {
@@ -376,10 +388,27 @@
       "name": "轨道船坞",
       "profession": "mining_ind",
       "slots_used": 1,
-      "build_ticks": 12,
+      "build_ticks": 30,
       "standby_power": 2,
-      "build_cost": [{ "item": "building_mat", "qty": 14 }],
+      "build_cost": [
+        { "item": "building_mat", "qty": 400 },
+        { "item": "steel", "qty": 300 },
+        { "item": "daily_goods", "qty": 120 }
+      ],
       "description": "建造星际运输货船。"
+    },
+    {
+      "id": "warehouse",
+      "name": "地面仓库",
+      "profession": "mining_ind",
+      "slots_used": 1,
+      "build_ticks": 12,
+      "standby_power": 0,
+      "build_cost": [
+        { "item": "building_mat", "qty": 160 },
+        { "item": "steel", "qty": 80 }
+      ],
+      "description": "扩展行星地面仓储容量，每座额外增加 20,000 单位库存上限。"
     }
   ],
   "recipes": [

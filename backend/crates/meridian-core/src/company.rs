@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
 use crate::logistics::Ship;
+use crate::schema::ProductionCatalog;
 use crate::types::{CompanyId, ItemId, Money, PlanetId, PlotId, ProfessionId, StationId};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -93,5 +94,24 @@ impl Company {
         } else {
             map.insert(item.to_string(), next);
         }
+    }
+
+    pub fn physical_ground_used(&self, pid: &str, catalog: &ProductionCatalog) -> u32 {
+        self.ground_inv
+            .get(pid)
+            .map(|m| {
+                m.iter()
+                    .filter(|(it, _)| !catalog.is_instant_item(it))
+                    .map(|(_, &q)| q)
+                    .fold(0u32, |acc, q| acc.saturating_add(q))
+            })
+            .unwrap_or(0)
+    }
+
+    pub fn physical_station_used(&self, sid: &str) -> u32 {
+        self.station_inv
+            .get(sid)
+            .map(|m| m.values().copied().fold(0u32, |acc, q| acc.saturating_add(q)))
+            .unwrap_or(0)
     }
 }

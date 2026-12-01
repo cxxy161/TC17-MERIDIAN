@@ -112,6 +112,16 @@ const GAME_MAP_COMPLETIONS: Completion[] = [
     type: 'method',
     detail: '购买星球一手未认领空地',
   }),
+  snippetCompletion('listLand(${plotId}, ${price})', {
+    label: 'listLand',
+    type: 'method',
+    detail: '将自有空地挂牌出售',
+  }),
+  snippetCompletion('cancelLandListing(${plotId})', {
+    label: 'cancelLandListing',
+    type: 'method',
+    detail: '撤回自有地块挂牌',
+  }),
   snippetCompletion('listCompanies(${filter})', {
     label: 'listCompanies',
     type: 'method',
@@ -283,6 +293,20 @@ interface SavedEditorViewport {
   head: number;
 }
 
+interface ExtFileHandle {
+  kind: 'file';
+  name: string;
+  getFile: () => Promise<File>;
+  createWritable: () => Promise<{ write: (data: string) => Promise<void>; close: () => Promise<void> }>;
+}
+
+interface ExtDirHandle {
+  kind: 'directory';
+  name: string;
+  entries: () => AsyncIterable<[string, ExtFileHandle | { kind: 'directory'; name: string }]>;
+  getFileHandle: (name: string, options?: { create?: boolean }) => Promise<ExtFileHandle>;
+}
+
 const savedEditorViewports = new Map<string, SavedEditorViewport>();
 
 export const ScriptIdePanel: React.FC<PaneProps> = ({ openTemp }) => {
@@ -301,6 +325,15 @@ export const ScriptIdePanel: React.FC<PaneProps> = ({ openTemp }) => {
   const [addingFile, setAddingFile] = useState(false);
   const [newFileName, setNewFileName] = useState('');
   const [saveNote, setSaveNote] = useState('');
+  const [extDirHandle, setExtDirHandle] = useState<ExtDirHandle | null>(null);
+  const [extDirName, setExtDirName] = useState('');
+  const [extLastSync, setExtLastSync] = useState('');
+  const [extError, setExtError] = useState('');
+  const extModifiedRef = useRef<Record<string, number>>({});
+  const draftModulesRef = useRef(draftModules);
+  draftModulesRef.current = draftModules;
+  const scriptsModulesRef = useRef(scripts?.modules);
+  scriptsModulesRef.current = scripts?.modules;
 
   const editorHostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
@@ -652,6 +685,97 @@ export const ScriptIdePanel: React.FC<PaneProps> = ({ openTemp }) => {
     window.setTimeout(() => setSaveNote(''), 2000);
   };
 
+  const connectExternalDir = async () => {
+    setExtError('');
+    const picker = (window as unknown as {
+      showDirectoryPicker?: (opts?: { mode?: 'read' | 'readwrite' }) => Promise<ExtDirHandle>;
+    }).showDirectoryPicker;
+    if (typeof picker !== 'function') {
+      setExtError('当前浏览器不支持 File System Access API（请使用桌面 Chrome/Edge 并在 HTTPS 或 localhost 下打开）');
+      return;
+    }
+    try {
+      const dir = await picker({ mode: 'readwrite' });
+      const currentMods =
+        Object.keys(draftModulesRef.current).length > 0
+          ? draftModulesRef.current
+          : scriptsModulesRef.current ?? { main: '' };
+      const modifiedMap: Record<string, number> = {};
+      for (const [modName, code] of Object.entries(currentMods)) {
+        const fh = await dir.getFileHandle(`${modName}.js`, { create: true });
+        const writable = await fh.createWritable();
+        await writable.write(code);
+        await writable.close();
+        const f = await fh.getFile();
+        modifiedMap[modName] = f.lastModified;
+      }
+      extModifiedRef.current = modifiedMap;
+      setExtDirHandle(dir);
+      setExtDirName(dir.name);
+      setExtLastSync(`已导出 ${Object.keys(currentMods).length} 个文件，监听中`);
+    } catch (err) {
+      if ((err as { name?: string })?.name !== 'AbortError') {
+        setExtError(err instanceof Error ? err.message : '连接本地目录失败');
+      }
+    }
+  };
+
+  const disconnectExternalDir = () => {
+    setExtDirHandle(null);
+    setExtDirName('');
+    setExtLastSync('');
+    setExtError('');
+    extModifiedRef.current = {};
+  };
+
+  useEffect(() => {
+    if (!extDirHandle) return;
+    let cancelled = false;
+    const poll = async () => {
+      if (cancelled) return;
+      try {
+        let changed = false;
+        const currentMods =
+          Object.keys(draftModulesRef.current).length > 0
+            ? draftModulesRef.current
+            : scriptsModulesRef.current ?? {};
+        for await (const [entryName, handle] of extDirHandle.entries()) {
+          if (handle.kind !== 'file' || !entryName.endsWith('.js')) continue;
+          const modName = entryName.slice(0, -3);
+          if (!/^[A-Za-z0-9_-]+$/.test(modName)) continue;
+          const file = await handle.getFile();
+          const prevTs = extModifiedRef.current[modName];
+          if (prevTs !== undefined && file.lastModified <= prevTs) continue;
+          const text = await file.text();
+          extModifiedRef.current[modName] = file.lastModified;
+          if (currentMods[modName] !== text) {
+            updateDraftRef.current(modName, text);
+            changed = true;
+          }
+        }
+        if (changed && !cancelled) {
+          await saveDraftRef.current();
+          const now = new Date();
+          const hh = String(now.getHours()).padStart(2, '0');
+          const mm = String(now.getMinutes()).padStart(2, '0');
+          const ss = String(now.getSeconds()).padStart(2, '0');
+          setExtLastSync(`外部同步 ${hh}:${mm}:${ss}`);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setExtError(err instanceof Error ? err.message : '读取外部目录失败');
+        }
+      }
+    };
+    const timer = window.setInterval(() => {
+      void poll();
+    }, 1500);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [extDirHandle]);
+
   const submitNewFile = () => {
     const clean = newFileName.trim().replace(/\.js$/, '');
     if (clean) {
@@ -723,7 +847,30 @@ export const ScriptIdePanel: React.FC<PaneProps> = ({ openTemp }) => {
           )}
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-2 shrink-0 flex-wrap">
+          {extDirHandle ? (
+            <button
+              onClick={disconnectExternalDir}
+              className="pill-btn py-0 text-[10px] text-emerald-300 border-emerald-500/40 whitespace-nowrap"
+              title={`正在监听本地目录 ${extDirName}，外部保存后自动热重载`}
+            >
+              外置同步:{extDirName} (断开)
+            </button>
+          ) : (
+            <button
+              onClick={() => void connectExternalDir()}
+              className="pill-btn py-0 text-[10px] whitespace-nowrap"
+              title="通过 File System Access API 绑定本地文件夹，用 VS Code 等外置编辑器编辑 .js 并自动同步热重载"
+            >
+              外置编辑器
+            </button>
+          )}
+          {extLastSync && <span className="mono text-[10px] text-emerald-400">{extLastSync}</span>}
+          {extError && (
+            <span className="text-[10px] text-rose-400" title={extError}>
+              {extError}
+            </span>
+          )}
           <button
             onClick={() => openTemp('apidocs', { docId: 'guides/quickstart' })}
             className="pill-btn py-0 text-[10px] whitespace-nowrap"

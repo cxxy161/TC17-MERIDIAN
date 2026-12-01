@@ -503,7 +503,13 @@ impl CLOBStation {
             price
         };
         let next_f = ((prev_f as i128 * 85 + ema_input as i128 * 15) / 100) as Money;
-        let next_s = ((prev_s as i128 * 97 + ema_input as i128 * 3) / 100) as Money;
+        let mut next_s = ((prev_s as i128 * 97 + ema_input as i128 * 3) / 100) as Money;
+        // Prevent integer division truncation from permanently freezing ema_slow at low prices (e.g. 0.02).
+        if ema_input > prev_s && next_s <= prev_s {
+            next_s = prev_s.saturating_add(1);
+        } else if ema_input < prev_s && next_s >= prev_s && prev_s > 1 {
+            next_s = prev_s.saturating_sub(1);
+        }
         self.ema_fast.insert(item.to_string(), next_f.max(1));
         self.ema_slow.insert(item.to_string(), next_s.max(1));
 

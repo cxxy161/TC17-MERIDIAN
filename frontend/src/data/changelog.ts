@@ -9,6 +9,28 @@ export interface ChangelogEntry {
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    version: '2026.12.01-r1',
+    date: '2026-12-01',
+    title: '独立燃料舱、仓库库容体系、10x 建厂造价、卖地接口与外置编辑器同步',
+    frontend: [
+      '脚本 IDE 新增「外置编辑器」按钮，基于浏览器 File System Access API 导出 .js 模块并每 1.5 秒自动监听本地保存热重载',
+      '舰队调度面板新增飞船独立燃料槽进度条与「加满燃料」按钮，航行中飞船在列表和详情页直接展示在途货物',
+      '星际仓库面板新增空间站与星球地面库容占用/上限徽章；土地面板新增自有空闲地块「挂牌出售」与「撤回挂牌」按钮',
+      '公司排行榜详情补全各公司飞船拥有量（小/中/大）；城市需求面板修复城市缺口统计口径（需求量 - 城市实购量）',
+    ],
+    api: [
+      'Ship 新增只读字段 fuel、fuelCapacity 与方法 ship.refuel(amount?)（省略参数默认加满）；dispatch 改为扣除飞船独立燃料舱',
+      'Plot 新增 plot.listForSale(price)、plot.cancelListing()，Game.map 新增 listLand(plotId, price)、cancelLandListing(plotId)',
+      'Planet 新增 groundStorageUsed、groundStorageCapacity；Station 新增 storageUsed、storageCapacity',
+    ],
+    backend: [
+      '修复交易所 ema_slow 低价位整数截断死锁，并新增城市采购价格弹性抑制与历史耗尽市政金库/卡死均价迁移恢复',
+      '升级 NPC 决策大脑：基于真实需求缺口与空缺市场信号选配方，对长期滞销与缺料停工产线自动降权并支持自主加油',
+      '央行授信额度改按名下地块、建筑建造成本、船队估值、库存与储蓄综合估值；建厂造价全面提升 10 倍，开局补给提升至 300 建材',
+      '全星系仓储改按件数限容：枢纽站 ST:HUB 固定 5,000（取消 0.8% 仓租）、行星轨道站固定 10,000、星球地面每块地 10,000 且可建造仓库（warehouse，160 建材 + 80 钢材，+20,000 库容）',
+    ],
+  },
+  {
     version: '2026.11.29-r4',
     date: '2026-11-29',
     title: '5 级分层需求、10x 需求基准、产线毛利梯度重标定与阶梯增长',

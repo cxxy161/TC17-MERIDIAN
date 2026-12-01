@@ -231,6 +231,8 @@ struct BootStation<'a> {
     system_id: &'a str,
     planet_id: Option<&'a str>,
     store: Option<&'a HashMap<String, u32>>,
+    storage_used: u32,
+    storage_capacity: u32,
 }
 
 #[derive(Serialize)]
@@ -371,6 +373,8 @@ struct BootPlanet<'a> {
     primary_land_price: Option<f64>,
     bank_rate_pct: f64,
     ground_store: &'a HashMap<String, u32>,
+    ground_storage_used: u32,
+    ground_storage_capacity: u32,
     station_store: &'a HashMap<String, u32>,
     demands: &'a HashMap<String, u32>,
 }
@@ -425,6 +429,8 @@ struct BootShip<'a> {
     location: &'a str,
     busy_until: u64,
     is_busy: bool,
+    fuel: u32,
+    fuel_capacity: u32,
     cargo: &'a HashMap<String, u32>,
 }
 
@@ -1611,28 +1617,14 @@ fn install_host_bindings<'js>(
                     if total_qty > ship.capacity {
                         return ERR_FULL;
                     }
-
-                    let fuel_item = tick
-                        .catalog
-                        .fuel_item
-                        .clone()
-                        .unwrap_or_else(|| "fuel".to_string());
-                    let is_st = from.starts_with("ST:");
-                    let fuel_avail = if is_st {
-                        guard.shadow.available_station_qty(&tick.snapshot, &from, &fuel_item)
-                    } else {
-                        guard.shadow.available_ground_qty(&tick.snapshot, &from, &fuel_item)
-                    };
-                    let cargo_fuel = clean_map.get(&fuel_item).copied().unwrap_or(0);
-                    if fuel_avail < fuel_needed + cargo_fuel {
+                    if ship.fuel < fuel_needed {
                         return ERR_NOT_ENOUGH_RESOURCES;
                     }
+
+                    let is_st = from.starts_with("ST:");
                     for (it, &q) in &clean_map {
                         if tick.catalog.is_instant_item(it) {
                             return ERR_INVALID_ARGS;
-                        }
-                        if it == &fuel_item {
-                            continue;
                         }
                         let have = if is_st {
                             guard.shadow.available_station_qty(&tick.snapshot, &from, it)
@@ -1657,12 +1649,10 @@ fn install_host_bindings<'js>(
                     if code == OK {
                         guard.shadow.busy_ships.insert(sid);
                         if is_st {
-                            guard.shadow.spend_station_qty(&from, &fuel_item, fuel_needed);
                             for (it, q) in clean_map {
                                 guard.shadow.spend_station_qty(&from, &it, q);
                             }
                         } else {
-                            guard.shadow.spend_ground_qty(&from, &fuel_item, fuel_needed);
                             for (it, q) in clean_map {
                                 guard.shadow.spend_ground_qty(&from, &it, q);
                             }
@@ -1715,6 +1705,109 @@ fn install_host_bindings<'js>(
                     }
                 }
                 code
+            })?,
+        )?;
+    }
+    {
+        let h = Arc::clone(&host);
+        globals.set(
+            "__meridian_refuel_ship",
+            Function::new(ctx.clone(), move |sid_str: String, amt: i64| -> i32 {
+                let Ok(sid) = sid_str.parse::<ShipId>() else {
+                    return ERR_INVALID_ARGS;
+                };
+                if amt == 0 {
+                    return ERR_INVALID_ARGS;
+                }
+                let amount_opt = if amt < 0 { None } else { Some(amt as u32) };
+                let tick = h.tick.lock().unwrap();
+                let mut guard = h.mutable.lock().unwrap();
+                let Some(ship) = tick.snapshot.company.ships.iter().find(|s| s.id == sid) else {
+                    return ERR_NOT_OWNER;
+                };
+                if ship.is_busy || guard.shadow.busy_ships.contains(&sid) {
+                    return ERR_BUSY;
+                }
+                let room = ship.fuel_capacity.saturating_sub(ship.fuel);
+                if room == 0 {
+                    return ERR_INVALID_TARGET;
+                }
+                let need = amount_opt.map(|a| a.min(room)).unwrap_or(room);
+                let fuel_item = tick
+                    .catalog
+                    .fuel_item
+                    .clone()
+                    .unwrap_or_else(|| "fuel".to_string());
+                let loc = ship.location.clone();
+                let have = if loc.starts_with("ST:") {
+                    guard.shadow.available_station_qty(&tick.snapshot, &loc, &fuel_item)
+                } else {
+                    guard.shadow.available_ground_qty(&tick.snapshot, &loc, &fuel_item)
+                };
+                if have < need {
+                    return ERR_NOT_ENOUGH_RESOURCES;
+                }
+                let code = HostState::push_intent_locked(
+                    &mut guard,
+                    Intent::RefuelShip {
+                        ship_id: sid,
+                        amount: amount_opt,
+                    },
+                );
+                if code == OK {
+                    if loc.starts_with("ST:") {
+                        guard.shadow.spend_station_qty(&loc, &fuel_item, need);
+                    } else {
+                        guard.shadow.spend_ground_qty(&loc, &fuel_item, need);
+                    }
+                }
+                code
+            })?,
+        )?;
+    }
+    {
+        let h = Arc::clone(&host);
+        globals.set(
+            "__meridian_list_land",
+            Function::new(ctx.clone(), move |plot_id_str: String, price_f: f64| -> i32 {
+                let Ok(plot_id) = plot_id_str.parse::<u64>() else {
+                    return ERR_INVALID_ARGS;
+                };
+                if !price_f.is_finite() || price_f <= 0.0 {
+                    return ERR_INVALID_ARGS;
+                }
+                let tick = h.tick.lock().unwrap();
+                let mut guard = h.mutable.lock().unwrap();
+                let Some(pl) = tick.snapshot.company.plots.iter().find(|p| p.id == plot_id) else {
+                    return ERR_NOT_OWNER;
+                };
+                if pl.used_slots > 0 || tick.snapshot.company.sites.iter().any(|s| s.plot_id == plot_id) {
+                    return ERR_INVALID_TARGET;
+                }
+                HostState::push_intent_locked(
+                    &mut guard,
+                    Intent::ListLand {
+                        plot_id,
+                        price: to_money(price_f),
+                    },
+                )
+            })?,
+        )?;
+    }
+    {
+        let h = Arc::clone(&host);
+        globals.set(
+            "__meridian_cancel_land",
+            Function::new(ctx.clone(), move |plot_id_str: String| -> i32 {
+                let Ok(plot_id) = plot_id_str.parse::<u64>() else {
+                    return ERR_INVALID_ARGS;
+                };
+                let tick = h.tick.lock().unwrap();
+                let mut guard = h.mutable.lock().unwrap();
+                if !tick.snapshot.company.plots.iter().any(|p| p.id == plot_id) {
+                    return ERR_NOT_OWNER;
+                }
+                HostState::push_intent_locked(&mut guard, Intent::CancelLandListing { plot_id })
             })?,
         )?;
     }
@@ -2411,6 +2504,8 @@ fn build_boot_json(
                 primary_land_price: p.primary_land_price.map(from_money),
                 bank_rate_pct: p.bank_rate_bps as f64 / 100.0,
                 ground_store: &p.ground_store,
+                ground_storage_used: p.ground_storage_used,
+                ground_storage_capacity: p.ground_storage_capacity,
                 station_store: &p.station_store,
                 demands: &p.demands,
             }
@@ -2440,6 +2535,8 @@ fn build_boot_json(
                 system_id: sys_id,
                 planet_id: pid_opt,
                 store: snap.company.station_stores.get(sid),
+                storage_used: snap.company.station_storage_used.get(sid).copied().unwrap_or(0),
+                storage_capacity: snap.company.station_storage_capacities.get(sid).copied().unwrap_or(0),
             }
         })
         .collect();
@@ -2508,6 +2605,8 @@ fn build_boot_json(
             location: &s.location,
             busy_until: s.busy_until,
             is_busy: s.is_busy,
+            fuel: s.fuel,
+            fuel_capacity: s.fuel_capacity,
             cargo: &s.cargo,
         })
         .collect();

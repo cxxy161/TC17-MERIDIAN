@@ -244,6 +244,19 @@
       return global.__meridian_buy_plot(planetId, "slot", String(slotId));
     },
 
+    listLand(plotId, price) {
+      if (plotId === undefined || plotId === null) return CONSTANTS.ERR_INVALID_ARGS;
+      if (typeof price !== "number" || !Number.isFinite(price) || price <= 0) {
+        return CONSTANTS.ERR_INVALID_ARGS;
+      }
+      return global.__meridian_list_land(String(plotId), price);
+    },
+
+    cancelLandListing(plotId) {
+      if (plotId === undefined || plotId === null) return CONSTANTS.ERR_INVALID_ARGS;
+      return global.__meridian_cancel_land(String(plotId));
+    },
+
     listCompanies(filter) {
       let query = "";
       let planetId = "";
@@ -392,12 +405,14 @@
     const stationsMap = Object.create(null);
     const stationStoreBySid = Object.create(null);
     for (const st of boot.stations || []) {
-      const storeProxy = createStore(st.store, null);
+      const storeProxy = createStore(st.store, st.storageCapacity);
       stationStoreBySid[st.id] = storeProxy;
       stationsMap[st.id] = Object.freeze({
         id: st.id,
         systemId: st.systemId,
         planetId: st.planetId === undefined ? null : st.planetId,
+        storageUsed: st.storageUsed || 0,
+        storageCapacity: st.storageCapacity || 0,
         store: storeProxy,
       });
     }
@@ -426,7 +441,9 @@
         wasteBacklog: p.wasteBacklog,
         primaryLandPrice: p.primaryLandPrice,
         bankRatePct: p.bankRatePct,
-        groundStore: createStore(p.groundStore, null),
+        groundStorageUsed: p.groundStorageUsed || 0,
+        groundStorageCapacity: p.groundStorageCapacity || 0,
+        groundStore: createStore(p.groundStore, p.groundStorageCapacity || null),
         stationStore: stStore,
         demands: Object.freeze(demandsObj),
       };
@@ -528,6 +545,15 @@
           if (typeof buildingType !== "string" || !buildingType) return CONSTANTS.ERR_INVALID_ARGS;
           return global.__meridian_build_facility(pl.id, buildingType);
         },
+        listForSale(price) {
+          if (typeof price !== "number" || !Number.isFinite(price) || price <= 0) {
+            return CONSTANTS.ERR_INVALID_ARGS;
+          }
+          return global.__meridian_list_land(pl.id, price);
+        },
+        cancelListing() {
+          return global.__meridian_cancel_land(pl.id);
+        },
       });
     }
 
@@ -541,6 +567,8 @@
         location: s.location,
         busyUntil: s.busyUntil,
         isBusy: s.isBusy,
+        fuel: s.fuel,
+        fuelCapacity: s.fuelCapacity,
         store: createStore(s.cargo, s.capacity),
         dispatch(to, cargo) {
           if (typeof to !== "string" || !to) {
@@ -551,6 +579,14 @@
             return CONSTANTS.ERR_INVALID_ARGS;
           }
           return global.__meridian_dispatch_ship(s.id, to, JSON.stringify(cleanCargo));
+        },
+        refuel(amount) {
+          if (amount === undefined || amount === null) {
+            return global.__meridian_refuel_ship(s.id, -1);
+          }
+          const n = Math.floor(Number(amount));
+          if (!Number.isFinite(n) || n <= 0) return CONSTANTS.ERR_INVALID_ARGS;
+          return global.__meridian_refuel_ship(s.id, n);
         },
         repair() {
           return global.__meridian_repair_ship(s.id);

@@ -41,6 +41,7 @@ export const LandPanel: React.FC<PaneProps> = ({ params, setParams, openTemp }) 
   const [data, setData] = useState<PlanetPlotsResp | null>(null);
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [listPrice, setListPrice] = useState('');
   const [filter, setFilter] = useState<StatusFilter>('all');
   const [sortBy, setSortBy] = useState<SortMode>('slot');
   const [query, setQuery] = useState('');
@@ -489,6 +490,49 @@ export const LandPanel: React.FC<PaneProps> = ({ params, setParams, openTemp }) 
                               {selectedTile.price !== null ? ` (${selectedTile.price.toFixed(1)} Cr)` : ''}
                             </button>
                           )}
+                        {selectedTile.is_mine && selectedTile.status === 'owned' && selectedTile.used_slots === 0 && selectedTile.plot_id !== null && (
+                          <div className="flex items-center gap-1">
+                            <input
+                              type="number"
+                              min={1}
+                              step="any"
+                              value={listPrice}
+                              onChange={(e) => setListPrice(e.target.value)}
+                              placeholder={data?.planet.primary_land_price ? String(Math.round(data.planet.primary_land_price)) : '挂牌价'}
+                              className="w-20 px-1.5 py-0.5 text-[10.5px] mono bg-[#131820] border border-slate-700 rounded-sm text-slate-200"
+                            />
+                            <button
+                              type="button"
+                              disabled={!Number.isFinite(Number(listPrice)) || Number(listPrice) <= 0}
+                              onClick={() => {
+                                const px = Number(listPrice);
+                                if (!Number.isFinite(px) || px <= 0 || selectedTile.plot_id === null) return;
+                                void sendIntent({
+                                  ListLand: {
+                                    plot_id: Number(selectedTile.plot_id),
+                                    price: px,
+                                  },
+                                });
+                              }}
+                              className="pill-btn py-0.5 px-2 text-[10.5px] text-amber-300 border-amber-500/40 disabled:opacity-40"
+                            >
+                              挂牌出售
+                            </button>
+                          </div>
+                        )}
+                        {selectedTile.is_mine && selectedTile.status === 'listed' && selectedTile.plot_id !== null && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void sendIntent({
+                                CancelLandListing: { plot_id: Number(selectedTile.plot_id) },
+                              })
+                            }
+                            className="pill-btn py-0.5 px-2 text-[10.5px] text-rose-300 border-rose-500/40"
+                          >
+                            撤回挂牌
+                          </button>
+                        )}
                         {selectedTile.is_mine && (
                           <button
                             type="button"

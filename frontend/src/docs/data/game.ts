@@ -740,6 +740,8 @@ export const GAME_ENTRIES: DocEntry[] = [
           { signature: 'Game.map.calcRoute(fromId: string, toId: string)', returns: 'RouteCost | null', desc: '估算两点间航线耗时、小船基准油耗及航段类型', id: 'Game.map.calcRoute' },
           { signature: 'Game.map.getLandPlots(planetId: string)', returns: 'PublicLandPlot[] | null', desc: '获取行星表面全部公开格点状态、地形加成与报价', id: 'Game.map.getLandPlots' },
           { signature: 'Game.map.buyPlot(planetId: string, slotId: number)', returns: 'RetCode', desc: '按位置编号 `slotId` 购买行星上的一手未认领空地', id: 'Game.map.buyPlot' },
+          { signature: 'Game.map.listLand(plotId: string, price: number)', returns: 'RetCode', desc: '将本公司名下空闲地块挂牌到星球二级土地市场出售', id: 'Game.map.listLand' },
+          { signature: 'Game.map.cancelLandListing(plotId: string)', returns: 'RetCode', desc: '撤回本公司名下地块的卖地挂牌', id: 'Game.map.cancelLandListing' },
           { signature: 'Game.map.listCompanies(filter?: CompanyFilter)', returns: 'PublicCompanySummary[]', desc: '分页筛选全星系各公司的公开资产摘要', id: 'Game.map.listCompanies' },
           { signature: 'Game.map.getCompany(companyId: string)', returns: 'PublicCompanyDetail | null', desc: '查看指定公司的公开地块坐标、建筑分布与活跃挂单', id: 'Game.map.getCompany' },
         ],
@@ -927,6 +929,112 @@ export const GAME_ENTRIES: DocEntry[] = [
           { label: 'Game.map.getLandPlots', id: 'Game.map.getLandPlots' },
           { label: 'Game.market.buyLand', id: 'Game.market.buyLand' },
           { label: 'Plot.build', id: 'Plot.build' },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'Game.map.listLand',
+    title: 'listLand',
+    group: 'Game 接口',
+    parent: 'Game.map',
+    kind: '方法',
+    summary: '将指定自有空闲地块挂牌到所属行星二级土地市场出售',
+    keywords: 'Game.map.listLand 卖地 挂牌 二手土地',
+    blocks: [
+      {
+        kind: 'prose',
+        text: '按 `plotId` 将本公司名下空闲地块（无已完工建筑与在建工地）挂牌出售；与 `plot.listForSale(price)` 等价。',
+      },
+      {
+        kind: 'syntax',
+        code: 'Game.map.listLand(plotId: string, price: number): RetCode',
+      },
+      {
+        kind: 'params',
+        rows: [
+          { name: 'plotId', type: 'string', required: 'required', desc: '自有地块 ID（来自 `Game.plots`）' },
+          { name: 'price', type: 'number', required: 'required', desc: '挂牌售价（信用点，必须大于 0）' },
+        ],
+      },
+      {
+        kind: 'returns',
+        type: 'RetCode',
+        desc: '返回 `OK` 表示挂牌请求已入队；否则返回负数错误码',
+      },
+      {
+        kind: 'errors',
+        rows: [
+          { code: 'ERR_INVALID_ARGS', when: '`plotId` 为空或 `price` 不是合法正数' },
+          { code: 'ERR_NOT_OWNER', when: '地块不属于本公司' },
+          { code: 'ERR_BUSY', when: '地块上仍有建筑或正在施工的工地' },
+          { code: 'ERR_FULL', when: '本 tick 写操作配额已满' },
+        ],
+      },
+      {
+        kind: 'settlement',
+        items: [
+          '落账阶段将地块加入所属行星 `landListings`，其他公司或银行可通过 `Game.market.buyLand(listingId)` 购买。',
+        ],
+      },
+      {
+        kind: 'links',
+        items: [
+          { label: 'Plot.listForSale', id: 'Plot.listForSale' },
+          { label: 'Game.map.cancelLandListing', id: 'Game.map.cancelLandListing' },
+          { label: 'Game.market.buyLand', id: 'Game.market.buyLand' },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'Game.map.cancelLandListing',
+    title: 'cancelLandListing',
+    group: 'Game 接口',
+    parent: 'Game.map',
+    kind: '方法',
+    summary: '撤回指定自有地块的二级土地市场挂牌',
+    keywords: 'Game.map.cancelLandListing 撤单 取消卖地',
+    blocks: [
+      {
+        kind: 'prose',
+        text: '按 `plotId` 撤回该地块当前在行星 `landListings` 中的卖地挂牌；与 `plot.cancelListing()` 等价。',
+      },
+      {
+        kind: 'syntax',
+        code: 'Game.map.cancelLandListing(plotId: string): RetCode',
+      },
+      {
+        kind: 'params',
+        rows: [
+          { name: 'plotId', type: 'string', required: 'required', desc: '自有地块 ID' },
+        ],
+      },
+      {
+        kind: 'returns',
+        type: 'RetCode',
+        desc: '返回 `OK` 表示撤单请求已入队；否则返回负数错误码',
+      },
+      {
+        kind: 'errors',
+        rows: [
+          { code: 'ERR_INVALID_ARGS', when: '`plotId` 非非空字符串' },
+          { code: 'ERR_NOT_OWNER', when: '地块不属于本公司' },
+          { code: 'ERR_NOT_FOUND', when: '该地块当前未挂牌' },
+          { code: 'ERR_FULL', when: '本 tick 写操作配额已满' },
+        ],
+      },
+      {
+        kind: 'settlement',
+        items: [
+          '落账阶段从行星 `landListings` 移除对应挂牌。',
+        ],
+      },
+      {
+        kind: 'links',
+        items: [
+          { label: 'Plot.cancelListing', id: 'Plot.cancelListing' },
+          { label: 'Game.map.listLand', id: 'Game.map.listLand' },
         ],
       },
     ],
