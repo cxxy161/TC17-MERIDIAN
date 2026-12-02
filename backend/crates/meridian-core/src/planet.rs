@@ -460,6 +460,20 @@ impl Planet {
         Some(plot)
     }
 
+    pub fn tier_demand_factor(&self, level: u8) -> f64 {
+        if level <= 1 || level <= self.wealth_tier {
+            return 1.0;
+        }
+        let threshold = match level {
+            2 => 0.85,
+            3 => 1.15,
+            4 => 1.50,
+            5 => 1.90,
+            n => 1.90 + ((n - 5) as f64) * 0.40,
+        };
+        ((self.prosperity - (threshold - 0.35)) / 0.35).clamp(0.0, 1.0)
+    }
+
     pub fn compute_demands(&self, catalog: &ProductionCatalog) -> HashMap<ItemId, u32> {
         let mut demands = HashMap::new();
         if self.city_count == 0 || self.population <= 0.0 {
@@ -474,11 +488,14 @@ impl Planet {
         let env_mult = 1.0 + (1.0 - hab).max(0.0) * 0.35;
         if !catalog.pack.city_tiers.is_empty() {
             for ct in &catalog.pack.city_tiers {
-                if ct.level <= self.wealth_tier {
-                    for ci in &ct.items {
-                        let qty = ((self.population / 1000.0) * ci.demand_per_1k * env_mult)
-                            .round()
-                            .max(1.0) as u32;
+                let factor = self.tier_demand_factor(ct.level);
+                if factor <= 0.0 {
+                    continue;
+                }
+                for ci in &ct.items {
+                    let qty = ((self.population / 1000.0) * ci.demand_per_1k * env_mult * factor)
+                        .round() as u32;
+                    if qty > 0 {
                         let e = demands.entry(ci.item.clone()).or_insert(0);
                         *e = e.saturating_add(qty);
                     }
@@ -538,9 +555,11 @@ impl Planet {
         if !catalog.pack.city_tiers.is_empty() {
             let pop_k = (self.population / 1000.0).max(0.25);
             for ct in &catalog.pack.city_tiers {
-                if ct.level <= self.wealth_tier {
+                let factor = self.tier_demand_factor(ct.level);
+                if factor > 0.0 {
                     for bp in &ct.byproducts {
-                        let emit = (bp.per_1k_pop * pop_k * (0.35 + avg_sat * 0.65)).round() as u32;
+                        let emit = (bp.per_1k_pop * pop_k * (0.35 + avg_sat * 0.65) * factor)
+                            .round() as u32;
                         if emit > 0 {
                             let e = self.byproduct_backlog.entry(bp.item.clone()).or_insert(0);
                             *e = (*e).saturating_add(emit).min(20_000_000);

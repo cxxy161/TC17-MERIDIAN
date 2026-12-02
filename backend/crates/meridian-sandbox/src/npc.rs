@@ -31,6 +31,15 @@ pub struct NpcStyle {
     pub trade_focus: f64,
     /// [0.12, 0.45]: fraction of liquid wealth kept as cash cushion before expanding.
     pub cash_reserve_ratio: f64,
+    /// [-0.6, 0.8]: affinity toward civic/planet-supply chains (water, food, clothing, med, life support).
+    #[serde(default)]
+    pub civic_focus: f64,
+    /// [-0.6, 0.8]: affinity toward heavy industry, tech & shipbuilding chains.
+    #[serde(default)]
+    pub heavy_focus: f64,
+    /// [0.0, 1.0]: tendency to act as a market buffer / arbitrage trader buying dips.
+    #[serde(default)]
+    pub trader_affinity: f64,
 }
 
 impl Default for NpcStyle {
@@ -41,6 +50,9 @@ impl Default for NpcStyle {
             markup_bias: 0.04,
             trade_focus: 0.0,
             cash_reserve_ratio: 0.22,
+            civic_focus: 0.0,
+            heavy_focus: 0.0,
+            trader_affinity: 0.25,
         }
     }
 }
@@ -102,6 +114,26 @@ impl NpcGenome {
         let markup_bias = (-0.10 + rng.next_unit() * 0.28).clamp(-0.12, 0.20);
         let trade_focus = rng.next_signed(0.95);
         let cash_reserve_ratio = (0.28 - risk_appetite * 0.12).clamp(0.12, 0.45);
+        let niche_roll = rng.next_unit();
+        let (civic_focus, heavy_focus, trader_affinity) = if niche_roll < 0.35 {
+            (
+                (0.35 + rng.next_unit() * 0.45).clamp(-0.6, 0.8),
+                (-0.45 + rng.next_unit() * 0.40).clamp(-0.6, 0.8),
+                (0.10 + rng.next_unit() * 0.35).clamp(0.0, 1.0),
+            )
+        } else if niche_roll < 0.70 {
+            (
+                (-0.45 + rng.next_unit() * 0.40).clamp(-0.6, 0.8),
+                (0.35 + rng.next_unit() * 0.45).clamp(-0.6, 0.8),
+                (0.10 + rng.next_unit() * 0.35).clamp(0.0, 1.0),
+            )
+        } else {
+            (
+                rng.next_signed(0.35).clamp(-0.6, 0.8),
+                rng.next_signed(0.35).clamp(-0.6, 0.8),
+                (0.55 + rng.next_unit() * 0.45).clamp(0.0, 1.0),
+            )
+        };
         let mut j = |s: f64| rng.next_signed(s);
         Self {
             prod_w: [
@@ -154,6 +186,9 @@ impl NpcGenome {
                 markup_bias,
                 trade_focus,
                 cash_reserve_ratio,
+                civic_focus,
+                heavy_focus,
+                trader_affinity,
             },
         }
     }
@@ -186,6 +221,9 @@ impl NpcGenome {
             trade_focus: mix(a.style.trade_focus, b.style.trade_focus).clamp(-1.0, 1.0),
             cash_reserve_ratio: mix(a.style.cash_reserve_ratio, b.style.cash_reserve_ratio)
                 .clamp(0.12, 0.45),
+            civic_focus: mix(a.style.civic_focus, b.style.civic_focus).clamp(-0.6, 0.8),
+            heavy_focus: mix(a.style.heavy_focus, b.style.heavy_focus).clamp(-0.6, 0.8),
+            trader_affinity: mix(a.style.trader_affinity, b.style.trader_affinity).clamp(0.0, 1.0),
         };
         child
     }
@@ -1326,6 +1364,27 @@ pub fn decide_npc_intents_with_memory(
                     let split = (((bld.id ^ rid_hash) % 11) as f64) * 0.04;
                     score += out_vac * 0.85 + split;
                 }
+                let is_civic = r.outputs.iter().any(|o| {
+                    catalog
+                        .items
+                        .get(&o.item)
+                        .is_some_and(|it| it.role == meridian_core::schema::ItemRole::PlanetSupply)
+                });
+                let is_heavy = r.outputs.iter().any(|o| {
+                    catalog.items.get(&o.item).is_some_and(|it| {
+                        matches!(
+                            it.role,
+                            meridian_core::schema::ItemRole::FactoryConsume
+                                | meridian_core::schema::ItemRole::Capital
+                        )
+                    })
+                });
+                if is_civic {
+                    score += genome.style.civic_focus * 0.65;
+                }
+                if is_heavy {
+                    score += genome.style.heavy_focus * 0.65;
+                }
             }
             if all_outputs_glutted {
                 score -= 6.0;
@@ -1447,6 +1506,8 @@ pub fn decide_npc_intents_with_memory(
                         &company_total_stock,
                         eff_hoard,
                         true,
+                        genome.style.civic_focus,
+                        genome.style.heavy_focus,
                     );
                     if let Some((_, alt_margin)) = best_alt {
                         if alt_margin >= 0.22 && alt_margin > best_margin + 0.25 {
@@ -1465,6 +1526,8 @@ pub fn decide_npc_intents_with_memory(
                             &company_total_stock,
                             eff_hoard,
                             false,
+                            genome.style.civic_focus,
+                            genome.style.heavy_focus,
                         );
                         if let Some((plan_bt, plan_score)) = best_alt_plan {
                             if plan_score >= 0.22 && plan_score > best_margin + 0.25 {
@@ -1643,8 +1706,26 @@ pub fn decide_npc_intents_with_memory(
         }
     }
 
+    // Track ships needing urgent fuel at their current station so they don't strand away from home
+    let mut urgent_fuel_at_station: HashMap<String, u32> = HashMap::new();
     if let Some(fit) = fuel_item {
         *needed_items.entry(fit.to_string()).or_insert(0) += 20;
+        for ship in &snap.company.ships {
+            if ship.fuel < ship.fuel_capacity / 2 && ship.location.starts_with("ST:") {
+                let st_fuel = snap
+                    .company
+                    .station_stores
+                    .get(&ship.location)
+                    .and_then(|m| m.get(fit))
+                    .copied()
+                    .unwrap_or(0);
+                let need = ship.fuel_capacity.saturating_sub(ship.fuel);
+                if st_fuel < need {
+                    let e = urgent_fuel_at_station.entry(ship.location.clone()).or_insert(0);
+                    *e = (*e).max(need - st_fuel);
+                }
+            }
+        }
     }
 
     // Track ships needing urgent repair parts at their current station
@@ -1718,8 +1799,10 @@ pub fn decide_npc_intents_with_memory(
         }
         let o = olist[0];
         let age = snap.tick.saturating_sub(o.created_tick);
-        let is_urgent_rep = Some(item_id.as_str()) == repair_item
-            && urgent_repair_at_station.contains_key(sid);
+        let is_urgent_rep = (Some(item_id.as_str()) == repair_item
+            && urgent_repair_at_station.contains_key(sid))
+            || (Some(item_id.as_str()) == fuel_item
+                && urgent_fuel_at_station.contains_key(sid));
         let is_unneeded_buy = o.side == OrderSide::Buy
             && !needed_items.contains_key(item_id)
             && !is_urgent_rep
@@ -1755,6 +1838,9 @@ pub fn decide_npc_intents_with_memory(
         watched_set.insert(sid.clone());
     }
     for sid in urgent_repair_at_station.keys() {
+        watched_set.insert(sid.clone());
+    }
+    for sid in urgent_fuel_at_station.keys() {
         watched_set.insert(sid.clone());
     }
     let mut watched_stations: Vec<String> = watched_set.into_iter().collect();
@@ -1948,6 +2034,8 @@ pub fn decide_npc_intents_with_memory(
             let need_target = needed_items.get(*item_id).copied().unwrap_or(0);
             let urgent_rep_here = if Some((*item_id).as_str()) == repair_item {
                 urgent_repair_at_station.get(sid).copied().unwrap_or(0)
+            } else if Some((*item_id).as_str()) == fuel_item {
+                urgent_fuel_at_station.get(sid).copied().unwrap_or(0)
             } else {
                 0
             };
@@ -2013,13 +2101,14 @@ pub fn decide_npc_intents_with_memory(
                 && !want_hub_buy
                 && !is_instant
                 && !is_ship_item
-                && genome.style.trade_focus > 0.20
+                && (genome.style.trade_focus > 0.20 || genome.style.trader_affinity > 0.25)
                 && sellable_qty == 0
+                && raw_st_qty < (24.0 * eff_hoard) as u32
                 && cash_f > safety_cash_floor * 1.25
                 && q.best_ask.is_some_and(|ba| {
                     let ba_f = from_money(ba);
-                    ba_f <= ref_p * 1.6
-                        && est_output_value(sid, item_id) >= ba_f * 1.25
+                    (ba_f <= ref_p * 0.85 && ba_f <= belief.mid() * 0.90)
+                        || (ba_f <= ref_p * 1.6 && est_output_value(sid, item_id) >= ba_f * 1.25)
                 });
 
             let band_base_m = if q.last_price > 0 {
@@ -2110,7 +2199,9 @@ pub fn decide_npc_intents_with_memory(
                 let want_q = if urgent_rep_here > 0 {
                     urgent_rep_here.max(deficit)
                 } else if want_arb_buy {
-                    6
+                    (12.0 * genome.style.trader_affinity.max(0.5) * eff_hoard)
+                        .round()
+                        .clamp(6.0, 24.0) as u32
                 } else {
                     deficit
                 };
@@ -2391,6 +2482,8 @@ pub fn decide_npc_intents_with_memory(
                         &company_total_stock,
                         eff_hoard,
                         true,
+                        genome.style.civic_focus,
+                        genome.style.heavy_focus,
                     )
                     .filter(|(_, m)| *m > 0.08);
 
@@ -2407,6 +2500,8 @@ pub fn decide_npc_intents_with_memory(
                             &company_total_stock,
                             eff_hoard,
                             false,
+                            genome.style.civic_focus,
+                            genome.style.heavy_focus,
                         )
                         .filter(|(_, m)| *m > 0.15)
                     } else {
@@ -2567,6 +2662,8 @@ fn best_buildable_facility<F1, F2, F3>(
     company_total_stock: &F3,
     eff_hoard: f64,
     require_mats: bool,
+    genome_civic_focus: f64,
+    genome_heavy_focus: f64,
 ) -> Option<(String, f64)>
 where
     F1: Fn(&str, &str) -> f64,
@@ -2772,9 +2869,42 @@ where
 
             let crowding_factor = 1.0 / (1.0 + global_bt_cnt as f64 * 0.25);
             let vacancy_bonus = max_out_vacancy * crowding_factor * (if is_ready { 3.5 } else { 0.4 });
+            let is_civic_bld = catalog
+                .recipes_by_building
+                .get(bt)
+                .into_iter()
+                .flatten()
+                .filter_map(|rid| catalog.recipes.get(rid))
+                .filter(|r| r.enabled)
+                .flat_map(|r| r.outputs.iter())
+                .any(|o| {
+                    catalog
+                        .items
+                        .get(&o.item)
+                        .is_some_and(|it| it.role == meridian_core::schema::ItemRole::PlanetSupply)
+                });
+            let is_heavy_bld = catalog
+                .recipes_by_building
+                .get(bt)
+                .into_iter()
+                .flatten()
+                .filter_map(|rid| catalog.recipes.get(rid))
+                .filter(|r| r.enabled)
+                .flat_map(|r| r.outputs.iter())
+                .any(|o| {
+                    catalog.items.get(&o.item).is_some_and(|it| {
+                        matches!(
+                            it.role,
+                            meridian_core::schema::ItemRole::FactoryConsume
+                                | meridian_core::schema::ItemRole::Capital
+                        )
+                    })
+                });
+            let niche_bonus = (if is_civic_bld { genome_civic_focus * 0.8 } else { 0.0 })
+                + (if is_heavy_bld { genome_heavy_focus * 0.8 } else { 0.0 });
             let bt_hash = bt.bytes().fold(0u64, |a, b| a.wrapping_mul(31).wrapping_add(b as u64));
             let diversity_jitter = (((comp_hash ^ bt_hash) % 17) as f64) * 0.015 * crowding_factor;
-            let total_score = best_rec_margin + vacancy_bonus + diversity_jitter;
+            let total_score = best_rec_margin + vacancy_bonus + niche_bonus + diversity_jitter;
             if best_rec_margin > -0.5 || (is_ready && max_out_vacancy > 0.5) {
                 Some(((*bt).clone(), total_score))
             } else {
