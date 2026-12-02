@@ -743,13 +743,16 @@ pub fn decide_npc_intents_with_memory(
     };
 
     let est_input_cost = |station: &str, item_id: &str| -> f64 {
+        let ref_p = ref_item_price(item_id);
         if let Some(q) = snap.quotes.get(station).and_then(|m| m.get(item_id)) {
-            if let Some(ask) = q.best_ask {
-                return from_money(ask).max(0.01);
-            }
-            return from_money(q.last_price).max(0.01);
+            let raw = if let Some(ask) = q.best_ask {
+                from_money(ask)
+            } else {
+                from_money(q.last_price)
+            };
+            return raw.clamp(0.01, ref_p * 6.0);
         }
-        ref_item_price(item_id)
+        ref_p
     };
 
     // System habitable/planet stations for cross-planet sales discovery
@@ -789,7 +792,7 @@ pub fn decide_npc_intents_with_memory(
             if let Some(bb) = q.best_bid {
                 has_any_bid = true;
                 let bb_f = from_money(bb);
-                val = val.max(bb_f.min(ref_p * 8.0).min(last_p * 2.5));
+                val = val.max(bb_f.min(ref_p * 6.0).min(last_p * 2.5));
             }
         }
         if !catalog.is_instant_item(item_id) {
@@ -1389,11 +1392,20 @@ pub fn decide_npc_intents_with_memory(
             if all_outputs_glutted {
                 score -= 6.0;
             }
-            // Soft short-term switching hysteresis (only when currently active; paused plants eagerly switch)
+            // Sunk-cost protection: active in-progress batch + short-term switching hysteresis
             if bld.active && rid == &bld.recipe_id {
                 let last_sw = mem.last_recipe_tick.get(&bld.id).copied().unwrap_or(0);
                 let age = snap.tick.saturating_sub(last_sw) as f64;
                 score += 0.25 * (-age / 12.0).exp();
+                if bld.progress > 0 {
+                    let progress_frac =
+                        (bld.progress as f64 / bld.cycle_ticks.max(1) as f64).clamp(0.0, 1.0);
+                    score += 0.35 + progress_frac * 0.90;
+                }
+            }
+            // Already-owned ground inputs eliminate procurement wait/spread cost
+            if !r.inputs.is_empty() && unreachable_missing == 0 {
+                score += min_cov * 0.30;
             }
             if score > best_score {
                 best_score = score;
@@ -1656,20 +1668,76 @@ pub fn decide_npc_intents_with_memory(
                     .get(&pb.building_type)
                     .is_some_and(|bd| p.used_slots + bd.slots_used <= p.capacity)
             });
-        let expired = snap.tick > pb.started_tick.saturating_add(320);
+        let (collected_qty, total_req_qty) = catalog
+            .buildings
+            .get(&pb.building_type)
+            .map(|bdef| {
+                let p_ground = snap.planets.get(home_pid).map(|p| &p.ground_store);
+                let mut col = 0u32;
+                let mut req_sum = 0u32;
+                for req in &bdef.build_cost {
+                    let have_g = p_ground.and_then(|g| g.get(&req.item)).copied().unwrap_or(0);
+                    col = col.saturating_add(have_g.min(req.qty));
+                    req_sum = req_sum.saturating_add(req.qty);
+                }
+                (col, req_sum.max(1))
+            })
+            .unwrap_or((0, 1));
+        let progress_steps = ((collected_qty as f64 / total_req_qty as f64) * 4.0).floor() as u64;
+        let deadline = pb.started_tick.saturating_add(320 + progress_steps.min(4) * 160);
+        let expired = snap.tick > deadline;
         if !plot_ok || expired || !snap.company.sites.is_empty() {
             mem.planned_build = None;
         } else if let Some(bdef) = catalog.buildings.get(&pb.building_type) {
             let p_ground = snap.planets.get(home_pid).map(|p| &p.ground_store);
+            // Estimate expected 240-tick net operating profit of this building to bound material WTP
+            let est_daily_profit = catalog
+                .recipes_by_building
+                .get(&pb.building_type)
+                .into_iter()
+                .flatten()
+                .filter_map(|rid| catalog.recipes.get(rid))
+                .filter(|r| r.enabled)
+                .map(|r| {
+                    let out_v: f64 = r
+                        .outputs
+                        .iter()
+                        .map(|o| o.qty as f64 * est_output_value(&home_sid, &o.item))
+                        .sum();
+                    let in_v: f64 = r.labor_cost * cpi
+                        + r.power_cost as f64 * est_input_cost(&home_sid, "power")
+                        + r.inputs
+                            .iter()
+                            .filter(|i| !catalog.items.get(&i.item).is_some_and(|it| it.role == meridian_core::schema::ItemRole::Byproduct))
+                            .map(|i| i.qty as f64 * est_input_cost(&home_sid, &i.item))
+                            .sum::<f64>();
+                    let per_tick = (out_v - in_v) / (r.cycle_ticks.max(1) as f64);
+                    per_tick * 240.0
+                })
+                .fold(0.0f64, f64::max);
             let mut missing_any = false;
+            let mut total_missing_ref = 0.0f64;
+            for req in &bdef.build_cost {
+                let have_g = p_ground.and_then(|g| g.get(&req.item)).copied().unwrap_or(0);
+                if have_g < req.qty {
+                    total_missing_ref += (req.qty - have_g) as f64 * ref_item_price(&req.item);
+                }
+            }
             for req in &bdef.build_cost {
                 let have_g = p_ground.and_then(|g| g.get(&req.item)).copied().unwrap_or(0);
                 if have_g < req.qty {
                     missing_any = true;
                     let def = req.qty - have_g;
                     *needed_items.entry(req.item.clone()).or_insert(0) += def;
+                    let mkt_p = est_input_cost(&home_sid, &req.item);
+                    let rp = ref_item_price(&req.item);
+                    let npv_mult = if total_missing_ref > 0.0 && est_daily_profit > 0.0 {
+                        (1.0 + (est_daily_profit * 0.65) / total_missing_ref).clamp(1.28, 4.5)
+                    } else {
+                        1.5
+                    };
                     let e = item_max_willing_pay.entry(req.item.clone()).or_insert(0.0);
-                    *e = e.max(ref_item_price(&req.item) * 1.28);
+                    *e = e.max((mkt_p * 1.15).min(rp * npv_mult).max(rp * 1.28));
                 }
             }
             if !missing_any && intents.len() < MAX_INTENTS_PER_TICK {
@@ -1899,7 +1967,7 @@ pub fn decide_npc_intents_with_memory(
             };
 
             let raw_st_qty = st_inv.and_then(|m| m.get(*item_id)).copied().unwrap_or(0);
-            let raw_g_qty = if is_instant {
+            let raw_g_qty = {
                 let g_raw = g_inv.and_then(|m| m.get(*item_id)).copied().unwrap_or(0);
                 let pid_str = sid.strip_prefix("ST:").unwrap_or(home_pid.as_str());
                 let used = est_ground_consumed
@@ -1907,8 +1975,6 @@ pub fn decide_npc_intents_with_memory(
                     .copied()
                     .unwrap_or(0);
                 g_raw.saturating_sub(used)
-            } else {
-                0
             };
             let total_avail = raw_st_qty + raw_g_qty;
             let self_keep = if sid == &home_sid {
@@ -2301,6 +2367,12 @@ pub fn decide_npc_intents_with_memory(
                     .and_then(|m| m.get(&item_id))
                     .copied()
                     .unwrap_or(0);
+                if !catalog.is_instant_item(&item_id) {
+                    exec_qty = exec_qty.min(st_have);
+                    if exec_qty == 0 {
+                        continue;
+                    }
+                }
                 let used_st = exec_qty.min(st_have);
                 if used_st > 0 {
                     *st_sold_this_tick
@@ -2761,6 +2833,18 @@ where
                 .iter()
                 .filter(|b| b.planet_id == target_plot.planet_id && b.building_type == *bt)
                 .count() as u32;
+            let build_capex: f64 = bdef
+                .build_cost
+                .iter()
+                .map(|req| {
+                    let salv = salvage_bonus.get(&req.item).copied().unwrap_or(0);
+                    let net_q = req.qty.saturating_sub(salv);
+                    net_q as f64 * est_input_cost(&p_sid, &req.item)
+                })
+                .sum::<f64>()
+                .max(50.0);
+            let bank_bps = target_planet.map(|p| p.bank_rate_bps as f64).unwrap_or(250.0);
+            let r_tick = (bank_bps / 10_000.0 / 2400.0).max(0.00005);
             let best_rec_margin = catalog
                 .recipes_by_building
                 .get(bt)
@@ -2842,7 +2926,16 @@ where
                             .filter(|i| i.item != "waste")
                             .map(|i| i.qty as f64 * est_input_cost(&p_sid, &i.item))
                             .sum::<f64>();
-                    let m = ((out_v - in_v) / in_v.max(1.0)).clamp(-1.0, 2.0);
+                    let op_margin = ((out_v - in_v) / in_v.max(1.0)).clamp(-1.0, 2.0);
+                    let per_tick_profit = (out_v - in_v) / (r.cycle_ticks.max(1) as f64);
+                    let pv_480 = per_tick_profit * (1.0 - (-r_tick * 480.0).exp()) / r_tick;
+                    let npv_ratio = ((pv_480 - build_capex) / build_capex).clamp(-1.0, 3.0);
+                    let irr_proxy = ((per_tick_profit * 240.0) / build_capex).clamp(-1.0, 2.5);
+                    let m = if out_v < in_v {
+                        op_margin
+                    } else {
+                        (npv_ratio * 0.55 + irr_proxy * 0.45).max(op_margin * 0.25)
+                    };
                     let global_ready = snap
                         .supply_gap
                         .building_ready_tier

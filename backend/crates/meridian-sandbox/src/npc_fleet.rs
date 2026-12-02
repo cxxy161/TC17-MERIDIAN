@@ -283,11 +283,7 @@ pub fn run_fleet_tasks(
                     // Bringing urgently needed factory inputs down to planet surface
                     internal_v.max(ref_p * 1.5)
                 } else if !loc_is_st && dest == ctx.home_sid {
-                    // Ground -> Orbital Station export: prioritize high-value & city-demanded goods
-                    let keep_here = ctx.needed_items.get(item_id).copied().unwrap_or(0);
-                    if have <= keep_here {
-                        continue;
-                    }
+                    // Ground -> Orbital Station export: pure economic net margin (sell price - freight)
                     let market_p = dst_bid.unwrap_or_else(|| dst_last.max(internal_v));
                     let has_demand = ctx
                         .snap
@@ -299,7 +295,18 @@ pub fn run_fleet_tasks(
                         > 0;
                     let demand_boost = if has_demand { 1.45 } else { 1.0 };
                     let bid_boost = if dst_bid.is_some() { 1.25 } else { 0.85 };
-                    market_p * demand_boost * bid_boost
+                    let fi_str: &str = ctx.fuel_item.unwrap_or("fuel");
+                    let fuel_p = ctx
+                        .snap
+                        .quotes
+                        .get(ctx.home_sid)
+                        .and_then(|m| m.get(fi_str))
+                        .map(|q| from_money(q.last_price))
+                        .unwrap_or(ref_p)
+                        .max(0.05);
+                    let ship_load = have.min(ship.capacity.max(1)).max(1) as f64;
+                    let freight_per_unit = (fuel_req as f64 * fuel_p) / ship_load;
+                    (market_p * demand_boost * bid_boost) - freight_per_unit
                 } else if dest == ctx.home_hub && loc_is_st {
                     // Only export surplus non-needed items to Hub when Hub pays more than source
                     if is_needed_home {
@@ -344,12 +351,7 @@ pub fn run_fleet_tasks(
                     unit_gain *= 1.15;
                 }
 
-                let usable = if !loc_is_st && dest == ctx.home_sid {
-                    let keep_here = ctx.needed_items.get(item_id).copied().unwrap_or(0);
-                    have.saturating_sub(keep_here)
-                } else {
-                    have
-                };
+                let usable = have;
                 if usable == 0 || unit_gain <= 0.01 {
                     continue;
                 }

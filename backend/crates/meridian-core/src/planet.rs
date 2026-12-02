@@ -581,10 +581,10 @@ impl Planet {
             ((win_sat - 0.75) * 0.016 + 0.002).min(0.005)
         } else if win_sat >= 0.45 {
             ((win_sat - 0.45) * 0.008).max(0.0005)
-        } else if win_sat < 0.28 {
-            ((win_sat - 0.28) * 0.002).max(-0.0005)
+        } else if win_sat >= 0.28 {
+            (win_sat - 0.28) * 0.003
         } else {
-            0.0
+            ((win_sat - 0.28) * 0.002).max(-0.0005)
         };
         self.prosperity = (self.prosperity + delta).clamp(0.30, 5.0);
 

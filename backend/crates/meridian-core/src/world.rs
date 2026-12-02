@@ -1172,19 +1172,14 @@ impl World {
         }
     }
 
-    /// Unit-price reference for a book: last trade price on that station, else catalog ref price
-    /// (with a 1-credit floor). Used to bound admissible limit prices and reject minting exploits.
-    fn reference_price_for(&self, station_id: &str, item_id: &str) -> Money {
-        let fallback = self
-            .catalog
+    /// Unit-price reference for a book: CPI-scaled catalog replacement-cost anchor
+    /// (with a 1-credit floor) instead of self-anchoring `last_trade_price`.
+    fn reference_price_for(&self, _station_id: &str, item_id: &str) -> Money {
+        self.catalog
             .items
             .get(item_id)
-            .map(|it| to_money(it.ref_price.max(0.01)))
-            .unwrap_or(MONEY_SCALE);
-        self.stations
-            .get(station_id)
-            .and_then(|st| st.last_trade_price.get(item_id).copied())
-            .unwrap_or(fallback)
+            .map(|it| to_money((it.ref_price * self.cpi.max(0.25)).max(0.01)))
+            .unwrap_or(MONEY_SCALE)
     }
 
     /// Credit limit for a company's home-planet bank borrowing based on real asset valuation:
