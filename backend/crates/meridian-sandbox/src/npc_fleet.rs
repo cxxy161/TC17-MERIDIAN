@@ -139,7 +139,7 @@ pub fn run_fleet_tasks(
                 .unwrap_or(0),
             None => u32::MAX,
         };
-        if ship.fuel < ship.fuel_capacity / 2 && fuel_have > 0 {
+        if ship.fuel < ship.fuel_capacity && fuel_have > 0 {
             let need = ship.fuel_capacity.saturating_sub(ship.fuel).min(fuel_have);
             if need > 0 {
                 if let Some(fit) = ctx.fuel_item {
@@ -220,8 +220,8 @@ pub fn run_fleet_tasks(
                     to: dest.to_string(),
                     cargo: Vec::new(),
                 });
+                continue;
             }
-            continue;
         }
 
         // 3. Coupled Profit/Tick Route & Cargo Planner
