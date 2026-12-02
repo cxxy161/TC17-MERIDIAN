@@ -172,6 +172,10 @@ pub struct GameEngine {
     next_npc_seq: u64,
     saved_player_memories: HashMap<String, (String, bool)>,
     world_dirty: bool,
+    pending_fills: Vec<meridian_core::TradeFill>,
+    pending_bankruptcies: Vec<String>,
+    pending_new_npcs: Vec<(String, NpcGenome)>,
+    pending_persist_ticks: u64,
     pub events_tx: broadcast::Sender<TickBroadcast>,
     /// 注册/登录限流器（内存态，进程内单例）
     pub auth: crate::auth::AuthLimiter,
@@ -287,6 +291,10 @@ impl GameEngine {
                 next_npc_seq,
                 saved_player_memories,
                 world_dirty: false,
+                pending_fills: Vec::new(),
+                pending_bankruptcies: Vec::new(),
+                pending_new_npcs: Vec::new(),
+                pending_persist_ticks: 0,
                 events_tx,
                 auth: crate::auth::AuthLimiter::default(),
                 telemetry: TelemetryTracker::default(),
@@ -322,6 +330,10 @@ impl GameEngine {
             next_npc_seq: 100,
             saved_player_memories,
             world_dirty: false,
+            pending_fills: Vec::new(),
+            pending_bankruptcies: Vec::new(),
+            pending_new_npcs: Vec::new(),
+            pending_persist_ticks: 0,
             events_tx,
             auth: crate::auth::AuthLimiter::default(),
             telemetry: TelemetryTracker::default(),
@@ -633,23 +645,46 @@ impl GameEngine {
         dirty
     }
 
-    /// Flush any dirty player memories and pending world state snapshot cleanly to SQLite.
+    /// Flush any dirty player memories, buffered fills, and pending world state snapshot cleanly to SQLite.
     pub fn flush_persistence(&mut self) -> Result<(), String> {
         let dirty_memories = self.collect_dirty_player_memories();
-        if !self.world_dirty && dirty_memories.is_empty() {
+        if !self.world_dirty
+            && dirty_memories.is_empty()
+            && self.pending_fills.is_empty()
+            && self.pending_bankruptcies.is_empty()
+            && self.pending_new_npcs.is_empty()
+            && self.pending_persist_ticks == 0
+        {
             return Ok(());
         }
         let dirty_refs: Vec<(&str, &str, bool)> = dirty_memories
             .iter()
             .map(|(c, m, e)| (c.as_str(), m.as_str(), *e))
             .collect();
+        let new_npc_refs: Vec<(&str, &NpcGenome)> = self
+            .pending_new_npcs
+            .iter()
+            .map(|(c, g)| (c.as_str(), g))
+            .collect();
         let world_ref = if self.world_dirty {
             Some(&self.world)
         } else {
             None
         };
-        self.store
-            .persist_tick_batch(&[], 1, false, &dirty_refs, &[], &[], world_ref)?;
+        let ticks = self.pending_persist_ticks.max(1);
+        self.store.persist_tick_batch(
+            &self.pending_fills,
+            ticks,
+            false,
+            &dirty_refs,
+            &self.pending_bankruptcies,
+            &new_npc_refs,
+            world_ref,
+        )?;
+        self.pending_fills.clear();
+        self.pending_bankruptcies.clear();
+        self.pending_new_npcs.clear();
+        self.pending_persist_ticks = 0;
         if self.world_dirty {
             self.store
                 .save_all_npc_memories(&self.runner.npc_memories)?;
@@ -662,6 +697,10 @@ impl GameEngine {
     }
 
     pub fn step_once(&mut self) -> Result<TickBroadcast, String> {
+        Ok(self.step_once_opt(true)?.expect("step_once requested broadcast"))
+    }
+
+    pub fn step_once_opt(&mut self, build_bcast: bool) -> Result<Option<TickBroadcast>, String> {
         let step_t0 = Instant::now();
         let report = self.runner.step_world(&mut self.world);
         self.world_dirty = true;
@@ -675,44 +714,66 @@ impl GameEngine {
         };
         let npc_spawn_ms = npc_t0.elapsed().as_secs_f64() * 1000.0;
 
-        let save_interval = if self.tick_ms < 50 { 200 } else { 40 };
+        let batch_mode = self.tick_ms < 50;
+        let save_interval = if batch_mode { 500 } else { 40 };
         let save_world_now = self.world.tick % save_interval == 0;
-        let prune_history_now = self.world.tick % 25 == 0;
-        let dirty_memories = self.collect_dirty_player_memories();
-        let dirty_refs: Vec<(&str, &str, bool)> = dirty_memories
-            .iter()
-            .map(|(c, m, e)| (c.as_str(), m.as_str(), *e))
-            .collect();
-        let new_npc_refs: Vec<(&str, &NpcGenome)> = new_npcs
-            .iter()
-            .map(|(c, g)| (c.as_str(), g))
-            .collect();
+        let prune_history_now = self.world.tick % if batch_mode { 100 } else { 25 } == 0;
 
-        // Coalesce fills, history pruning, dirty player memories, NPC genome changes, and
-        // periodic world snapshots into a single SQLite WAL transaction per tick.
         let persist_t0 = Instant::now();
-        self.store.persist_tick_batch(
-            &report.fills,
-            1,
-            prune_history_now,
-            &dirty_refs,
-            &report.bankruptcies,
-            &new_npc_refs,
-            if save_world_now { Some(&self.world) } else { None },
-        )?;
+        if batch_mode && !save_world_now && self.pending_persist_ticks < 100 {
+            self.pending_fills.extend(report.fills.iter().cloned());
+            self.pending_bankruptcies
+                .extend(report.bankruptcies.iter().cloned());
+            self.pending_new_npcs.extend(new_npcs);
+            self.pending_persist_ticks += 1;
+        } else {
+            let dirty_memories = self.collect_dirty_player_memories();
+            let dirty_refs: Vec<(&str, &str, bool)> = dirty_memories
+                .iter()
+                .map(|(c, m, e)| (c.as_str(), m.as_str(), *e))
+                .collect();
+            self.pending_fills.extend(report.fills.iter().cloned());
+            self.pending_bankruptcies
+                .extend(report.bankruptcies.iter().cloned());
+            self.pending_new_npcs.extend(new_npcs);
+            self.pending_persist_ticks += 1;
+            let new_npc_refs: Vec<(&str, &NpcGenome)> = self
+                .pending_new_npcs
+                .iter()
+                .map(|(c, g)| (c.as_str(), g))
+                .collect();
+
+            self.store.persist_tick_batch(
+                &self.pending_fills,
+                self.pending_persist_ticks,
+                prune_history_now,
+                &dirty_refs,
+                &self.pending_bankruptcies,
+                &new_npc_refs,
+                if save_world_now { Some(&self.world) } else { None },
+            )?;
+            self.pending_fills.clear();
+            self.pending_bankruptcies.clear();
+            self.pending_new_npcs.clear();
+            self.pending_persist_ticks = 0;
+
+            for (cid, mem, en) in dirty_memories {
+                self.saved_player_memories.insert(cid, (mem, en));
+            }
+            if save_world_now {
+                self.store
+                    .save_all_npc_memories(&self.runner.npc_memories)?;
+                self.world_dirty = false;
+            }
+        }
         let persist_ms = persist_t0.elapsed().as_secs_f64() * 1000.0;
 
-        for (cid, mem, en) in dirty_memories {
-            self.saved_player_memories.insert(cid, (mem, en));
-        }
-        if save_world_now {
-            self.store
-                .save_all_npc_memories(&self.runner.npc_memories)?;
-            self.world_dirty = false;
-        }
-
         let bcast_t0 = Instant::now();
-        let bcast = self.build_broadcast(&report);
+        let bcast = if build_bcast {
+            Some(self.build_broadcast(&report))
+        } else {
+            None
+        };
         let broadcast_ms = bcast_t0.elapsed().as_secs_f64() * 1000.0;
         let total_ms = step_t0.elapsed().as_secs_f64() * 1000.0;
 
@@ -785,7 +846,9 @@ impl GameEngine {
             econ,
         );
 
-        let _ = self.events_tx.send(bcast.clone());
+        if let Some(ref b) = bcast {
+            let _ = self.events_tx.send(b.clone());
+        }
         Ok(bcast)
     }
 

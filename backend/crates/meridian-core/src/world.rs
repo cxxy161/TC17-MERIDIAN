@@ -3933,8 +3933,8 @@ impl World {
                 ground_storage_used: 0,
                 ground_storage_capacity: 0,
                 station_store: HashMap::new(),
-                demands,
-                last_bought: p.last_bought.clone(),
+                demands: Arc::new(demands),
+                last_bought: Arc::new(p.last_bought.clone()),
             };
             planet_templates.push((pid.clone(), p.station_id.clone(), view));
         }
@@ -4105,7 +4105,7 @@ impl World {
 
         let mut city_demand_by_item: HashMap<ItemId, u32> = HashMap::new();
         for (_, _, pv) in &planet_templates {
-            for (iid, &qty) in &pv.demands {
+            for (iid, &qty) in pv.demands.iter() {
                 *city_demand_by_item.entry(iid.clone()).or_insert(0) += qty;
             }
         }

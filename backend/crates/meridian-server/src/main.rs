@@ -79,8 +79,30 @@ async fn main() {
                 let wait_ms = {
                     let mut eng = bg.lock().await;
                     if !eng.paused {
-                        if let Err(e) = eng.step_once() {
-                            error!("tick loop error: {e}");
+                        if eng.tick_ms == 0 {
+                            let slice_start = std::time::Instant::now();
+                            let mut steps = 0u32;
+                            loop {
+                                let has_ws = eng.events_tx.receiver_count() > 0;
+                                let last_in_slice = steps >= 31
+                                    || slice_start.elapsed() >= Duration::from_millis(16);
+                                match eng.step_once_opt(has_ws && last_in_slice) {
+                                    Ok(_) => {}
+                                    Err(e) => {
+                                        error!("tick loop error: {e}");
+                                        break;
+                                    }
+                                }
+                                steps += 1;
+                                if last_in_slice || eng.paused || eng.tick_ms != 0 {
+                                    break;
+                                }
+                            }
+                        } else {
+                            let has_ws = eng.events_tx.receiver_count() > 0;
+                            if let Err(e) = eng.step_once_opt(has_ws) {
+                                error!("tick loop error: {e}");
+                            }
                         }
                         eng.tick_ms
                     } else {
@@ -88,7 +110,7 @@ async fn main() {
                     }
                 };
                 if wait_ms == 0 {
-                    tokio::time::sleep(Duration::from_millis(1)).await;
+                    tokio::task::yield_now().await;
                 } else {
                     tokio::time::sleep(Duration::from_millis(wait_ms)).await;
                 }

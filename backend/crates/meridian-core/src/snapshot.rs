@@ -183,9 +183,10 @@ pub struct PlanetView {
     #[serde(default)]
     pub ground_storage_capacity: u32,
     pub station_store: HashMap<ItemId, u32>,
-    pub demands: HashMap<ItemId, u32>,
-    #[serde(default)]
-    pub last_bought: HashMap<ItemId, u32>,
+    #[serde(with = "arc_serde")]
+    pub demands: Arc<HashMap<ItemId, u32>>,
+    #[serde(default, with = "arc_serde")]
+    pub last_bought: Arc<HashMap<ItemId, u32>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

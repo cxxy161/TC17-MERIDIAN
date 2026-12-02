@@ -768,7 +768,7 @@ pub fn decide_npc_intents_with_memory(
 
     let mut items_with_demand: std::collections::HashSet<&str> = std::collections::HashSet::new();
     for p in snap.planets.values() {
-        for (it, &q) in &p.demands {
+        for (it, &q) in p.demands.iter() {
             if q > 0 {
                 items_with_demand.insert(it.as_str());
             }
