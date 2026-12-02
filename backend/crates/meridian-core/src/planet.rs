@@ -185,6 +185,8 @@ pub struct Planet {
     pub wealth_tier: u8,
     pub prosperity: f64,
     pub prosperity_window: VecDeque<f64>,
+    #[serde(default)]
+    pub survival_window: VecDeque<f64>,
 
     pub treasury: Money,
     pub civic_output_per_capita: f64,
@@ -527,6 +529,8 @@ impl Planet {
         }
         let mut sat_sum: f64 = 0.0;
         let mut w_sum: f64 = 0.0;
+        let mut surv_sum: f64 = 0.0;
+        let mut surv_w: f64 = 0.0;
         let mut new_waste = 0u32;
         let mut cleared_waste = 0u32;
 
@@ -534,12 +538,14 @@ impl Planet {
             let got = *self.bought_this_tick.get(item_id).unwrap_or(&0);
             let sat = (got as f64 / want.max(1) as f64).min(1.0);
             let it_def = catalog.items.get(item_id);
-            let item_w = match it_def {
-                Some(it) if it.has_tag("basic_survival") || it.has_tag("power") => 2.2,
-                _ => 1.0,
-            };
+            let is_surv = it_def.is_some_and(|it| it.has_tag("basic_survival") || it.has_tag("power"));
+            let item_w = if is_surv { 2.2 } else { 1.0 };
             sat_sum += sat * item_w;
             w_sum += item_w;
+            if is_surv {
+                surv_sum += sat;
+                surv_w += 1.0;
+            }
 
             if item_id == "disposal_cert" {
                 cleared_waste += got;
@@ -571,22 +577,25 @@ impl Planet {
         } else {
             self.waste_backlog = self.waste_backlog.saturating_add(new_waste).saturating_sub(cleared_waste);
         }
+        let avg_surv = if surv_w > 0.0 {
+            surv_sum / surv_w
+        } else {
+            avg_sat
+        };
         self.prosperity_window.push_back(avg_sat);
         while self.prosperity_window.len() > 240 {
             self.prosperity_window.pop_front();
         }
+        self.survival_window.push_back(avg_surv);
+        while self.survival_window.len() > 240 {
+            self.survival_window.pop_front();
+        }
         let win_sat = self.prosperity_window.iter().sum::<f64>() / self.prosperity_window.len().max(1) as f64;
+        let win_surv = self.survival_window.iter().sum::<f64>() / self.survival_window.len().max(1) as f64;
 
-        let delta = if win_sat >= 0.75 {
-            ((win_sat - 0.75) * 0.016 + 0.002).min(0.005)
-        } else if win_sat >= 0.45 {
-            ((win_sat - 0.45) * 0.008).max(0.0005)
-        } else if win_sat >= 0.28 {
-            (win_sat - 0.28) * 0.003
-        } else {
-            ((win_sat - 0.28) * 0.002).max(-0.0005)
-        };
-        self.prosperity = (self.prosperity + delta).clamp(0.30, 5.0);
+        // Smooth target-tracking prosperity (driven by overall consumption quality `win_sat`)
+        let target_pros = ((win_sat - 0.12) * 2.6).clamp(0.30, 2.30);
+        self.prosperity = (self.prosperity + (target_pros - self.prosperity) * 0.002).clamp(0.30, 5.0);
 
         // 5-tier wealth graduation with gentle hysteresis (never locks below Tier 1)
         let target_tier = if self.prosperity >= 1.90 {
@@ -619,12 +628,24 @@ impl Planet {
         }
 
         if self.prosperity_window.len() >= 30 {
-            if self.prosperity > 0.50 {
-                let growth_driver = (self.prosperity - 0.45).min(1.5);
-                let grown = self.population * (1.0 + 0.0005 * growth_driver);
+            let eff_surv = if self.survival_window.len() >= 30 {
+                win_surv
+            } else {
+                win_sat
+            };
+            // Demographic transition: T1-T2 grows fast to build scale; T3+ dampens birth rate as wealth rises
+            let wealth_damp = if self.prosperity > 1.15 {
+                1.0 / (1.0 + (self.prosperity - 1.15) * 2.5)
+            } else {
+                1.0
+            };
+            if eff_surv > 0.72 {
+                let surplus = (eff_surv - 0.72).min(0.28);
+                let grown = self.population * (1.0 + 0.0025 * surplus * wealth_damp);
                 self.population = grown.min(self.city_capacity);
-            } else if self.prosperity < 0.35 {
-                self.population = (self.population * 0.99994).max(500.0);
+            } else if eff_surv < 0.45 {
+                let deficit = (0.45 - eff_surv).min(0.45);
+                self.population = (self.population * (1.0 - 0.0003 * deficit)).max(500.0);
             }
         }
     }
