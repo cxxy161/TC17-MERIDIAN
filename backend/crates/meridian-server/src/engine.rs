@@ -1089,12 +1089,34 @@ impl GameEngine {
             }
 
             let sid = p.station_id.clone();
+            let sys_id = p.system_id.clone();
             let hub_sid = self
                 .world
                 .systems
-                .get(&p.system_id)
+                .get(&sys_id)
                 .map(|s| s.hub_station_id.clone())
                 .unwrap_or_else(|| "ST:HUB".to_string());
+            let sys_planets = self
+                .world
+                .planets
+                .values()
+                .filter(|pl| pl.system_id == sys_id)
+                .count()
+                .max(1);
+            let sys_soft_cap = sys_planets * 30;
+            let mut cur_in_sys = self
+                .world
+                .companies
+                .values()
+                .filter(|c| {
+                    !c.is_player
+                        && self
+                            .world
+                            .planets
+                            .get(&c.home_planet_id)
+                            .is_some_and(|pl| pl.system_id == sys_id)
+                })
+                .count();
             let n_spawn = if cur_on_p < min_p { 2 } else { 1 };
 
             for _ in 0..n_spawn {
@@ -1250,7 +1272,13 @@ impl GameEngine {
                     (best_prof, best_margin)
                 };
 
-                if cur_on_p >= min_p && best_margin <= 0.12 {
+                let sys_ratio = cur_in_sys as f64 / sys_soft_cap.max(1) as f64;
+                let sys_crowding_pen = if cur_in_sys <= sys_soft_cap {
+                    sys_ratio * 0.35
+                } else {
+                    0.35 + ((cur_in_sys - sys_soft_cap) as f64 / 15.0) * 1.2
+                };
+                if cur_on_p >= min_p && (best_margin - sys_crowding_pen) <= 0.12 {
                     break;
                 }
 
@@ -1265,6 +1293,7 @@ impl GameEngine {
                 {
                     spawned.push(created);
                     cur_on_p += 1;
+                    cur_in_sys += 1;
                     total_npcs += 1;
                 } else {
                     break;
