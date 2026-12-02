@@ -71,24 +71,21 @@
       "items": [
         {
           "item": "water",
-          "per_1k": 10.0,
-          "instant": false
+          "demand_per_1k": 10.0
         },
         {
           "item": "simple_rations",
-          "per_1k": 8.0,
-          "instant": false
+          "demand_per_1k": 8.0
         },
         {
           "item": "power",
-          "per_1k": 12.0,
-          "instant": true
+          "demand_per_1k": 12.0
         }
       ],
       "byproducts": [
         {
           "item": "wastewater",
-          "per_1k": 3.0
+          "per_1k_pop": 3.0
         }
       ]
     },
@@ -97,33 +94,29 @@
       "items": [
         {
           "item": "basic_clothing",
-          "per_1k": 3.5,
-          "instant": false
+          "demand_per_1k": 3.5
         },
         {
           "item": "beverage",
-          "per_1k": 4.5,
-          "instant": false
+          "demand_per_1k": 4.5
         },
         {
           "item": "building_mat",
-          "per_1k": 4.0,
-          "instant": false
+          "demand_per_1k": 4.0
         },
         {
           "item": "med_supply",
-          "per_1k": 2.5,
-          "instant": false
+          "demand_per_1k": 2.5
         }
       ],
       "byproducts": [
         {
           "item": "wastewater",
-          "per_1k": 4.0
+          "per_1k_pop": 4.0
         },
         {
           "item": "waste",
-          "per_1k": 4.0
+          "per_1k_pop": 4.0
         }
       ]
     },
@@ -132,33 +125,29 @@
       "items": [
         {
           "item": "fine_rations",
-          "per_1k": 2.2,
-          "instant": false
+          "demand_per_1k": 2.2
         },
         {
           "item": "alcohol",
-          "per_1k": 2.5,
-          "instant": false
+          "demand_per_1k": 2.5
         },
         {
           "item": "adv_building_mat",
-          "per_1k": 2.5,
-          "instant": false
+          "demand_per_1k": 2.5
         },
         {
           "item": "life_support",
-          "per_1k": 1.8,
-          "instant": false
+          "demand_per_1k": 1.8
         }
       ],
       "byproducts": [
         {
           "item": "wastewater",
-          "per_1k": 9.0
+          "per_1k_pop": 9.0
         },
         {
           "item": "waste",
-          "per_1k": 5.0
+          "per_1k_pop": 5.0
         }
       ]
     },
@@ -167,33 +156,29 @@
       "items": [
         {
           "item": "adv_clothing",
-          "per_1k": 1.6,
-          "instant": false
+          "demand_per_1k": 1.6
         },
         {
           "item": "hazmat_suit",
-          "per_1k": 1.4,
-          "instant": false
+          "demand_per_1k": 1.4
         },
         {
           "item": "repair_kit",
-          "per_1k": 1.5,
-          "instant": false
+          "demand_per_1k": 1.5
         },
         {
           "item": "computer",
-          "per_1k": 1.5,
-          "instant": false
+          "demand_per_1k": 1.5
         }
       ],
       "byproducts": [
         {
           "item": "waste",
-          "per_1k": 14.0
+          "per_1k_pop": 14.0
         },
         {
           "item": "const_scrap",
-          "per_1k": 3.5
+          "per_1k_pop": 3.5
         }
       ]
     },
@@ -202,32 +187,29 @@
       "items": [
         {
           "item": "luxury_rations",
-          "per_1k": 1.0,
-          "instant": false
+          "demand_per_1k": 1.0
         },
         {
           "item": "adv_fuel",
-          "per_1k": 1.6,
-          "instant": false
+          "demand_per_1k": 1.6
         },
         {
           "item": "civil_ship",
-          "per_1k": 0.35,
-          "instant": false
+          "demand_per_1k": 0.35
         }
       ],
       "byproducts": [
         {
           "item": "wastewater",
-          "per_1k": 14.0
+          "per_1k_pop": 14.0
         },
         {
           "item": "waste",
-          "per_1k": 8.0
+          "per_1k_pop": 8.0
         },
         {
           "item": "const_scrap",
-          "per_1k": 7.0
+          "per_1k_pop": 7.0
         }
       ]
     }
