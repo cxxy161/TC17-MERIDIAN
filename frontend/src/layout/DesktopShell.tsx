@@ -762,6 +762,16 @@ export const DesktopShell: React.FC = () => {
                 <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                 <span className="hidden sm:inline font-sans">搜索</span>
               </button>
+              {sessionUser?.role === 'admin' && (
+                <button
+                  onClick={() => openTemp('admin')}
+                  title="管理员全局遥测后台（停工率 / 满足率 / 舰队 / 经济）"
+                  className="h-7 px-2 sm:px-2.5 rounded-[2px] border border-sky-500/40 bg-sky-950/30 text-[11px] text-sky-200 hover:border-sky-400 hover:text-white inline-flex items-center gap-1 whitespace-nowrap transition-colors"
+                >
+                  <Activity className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                  <span className="hidden sm:inline font-sans">后台</span>
+                </button>
+              )}
               <button
                 onClick={() => openTemp('settings')}
                 title="个人设置（含显示缩放、更新日志与引导）"

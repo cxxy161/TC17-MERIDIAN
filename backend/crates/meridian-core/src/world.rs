@@ -14,7 +14,7 @@ use crate::schema::{ItemRole, ProductionCatalog};
 use crate::snapshot::{
     BuildingView, LandListingView, PlanetView, PlotView, PublicCompanyDetail,
     PublicCompanyPlotView, PublicCompanySummary, PublicLandTileView, SelfView, SharedSnapshot,
-    ShipCountsView, ShipView, SiteView, StarSystemView, WorldSnapshot,
+    ShipView, SiteView, StarSystemView, WorldSnapshot,
 };
 use crate::types::{
     bps_of, checked_notional, from_money, price_band_max, price_in_band, to_money, BankOpKind,
@@ -1134,7 +1134,7 @@ impl World {
             return false;
         };
         if loc.starts_with("ST:") {
-            comp.physical_station_used(loc).saturating_add(add_qty) <= self.station_storage_capacity(loc)
+            comp.physical_station_used(loc, &self.catalog).saturating_add(add_qty) <= self.station_storage_capacity(loc)
         } else {
             comp.physical_ground_used(loc, &self.catalog).saturating_add(add_qty)
                 <= self.ground_storage_capacity(company_id, loc)
@@ -3327,111 +3327,120 @@ impl World {
         }
 
         for cid in &dead {
-            let comp = self.companies.remove(cid).unwrap();
-            // Cancel open orders & return escrowed cash cleanly before reclaiming company
-            let mut returned_cash = comp.cash;
-            let mut confiscated_station_inv = comp.station_inv.clone();
-            for (sid, st) in &mut self.stations {
-                let ids: Vec<OrderId> = st
-                    .bids
-                    .values()
-                    .chain(st.asks.values())
-                    .flat_map(|v| v.iter())
-                    .filter(|o| o.owner_id == *cid)
-                    .map(|o| o.order_id)
-                    .collect();
-                for oid in ids {
-                    if let Some(o) = st.remove_order(oid) {
-                        match o.side {
-                            OrderSide::Buy => {
-                                returned_cash = returned_cash.saturating_add(o.escrow_cash)
-                            }
-                            OrderSide::Sell => {
-                                let q = confiscated_station_inv
-                                    .entry(sid.clone())
-                                    .or_default()
-                                    .entry(o.item_id)
-                                    .or_insert(0);
-                                *q = q.saturating_add(o.qty);
-                            }
+            self.liquidate_company(cid, tick);
+        }
+        dead
+    }
+
+    /// Liquidate a company's open orders, bank loans/deposits, station inventory (into BANK sell
+    /// asks), in-flight ships, and plots (into BANK land auction listings) with zero currency loss.
+    pub fn liquidate_company(&mut self, cid: &str, tick: u64) -> bool {
+        let Some(comp) = self.companies.remove(cid) else {
+            return false;
+        };
+        let mut returned_cash = comp.cash;
+        let mut confiscated_station_inv = comp.station_inv.clone();
+        for (sid, st) in &mut self.stations {
+            let ids: Vec<OrderId> = st
+                .bids
+                .values()
+                .chain(st.asks.values())
+                .flat_map(|v| v.iter())
+                .filter(|o| o.owner_id == cid)
+                .map(|o| o.order_id)
+                .collect();
+            for oid in ids {
+                if let Some(o) = st.remove_order(oid) {
+                    match o.side {
+                        OrderSide::Buy => {
+                            returned_cash = returned_cash.saturating_add(o.escrow_cash);
+                        }
+                        OrderSide::Sell => {
+                            let q = confiscated_station_inv
+                                .entry(sid.clone())
+                                .or_default()
+                                .entry(o.item_id)
+                                .or_insert(0);
+                            *q = q.saturating_add(o.qty);
                         }
                     }
-                }
-            }
-
-            if let Some(home_p) = self.planets.get_mut(&comp.home_planet_id) {
-                home_p.bank.total_loans = home_p.bank.total_loans.saturating_sub(comp.debt);
-                home_p.bank.total_deposits = home_p.bank.total_deposits.saturating_sub(comp.savings);
-                // Settle remaining cash back to bank reserves (zero currency destruction!)
-                credit_cash(&mut home_p.bank.reserves, returned_cash);
-            }
-
-            // Confiscated station inventory becomes BANK liquidation asks
-            for (sid, items_map) in confiscated_station_inv {
-                if let Some(st) = self.stations.get_mut(&sid) {
-                    for (item_id, qty) in items_map {
-                        if qty == 0 {
-                            continue;
-                        }
-                        let last_p = *st
-                            .last_trade_price
-                            .get(&item_id)
-                            .unwrap_or(&to_money(1.0));
-                        let ask_p =
-                            (last_p.saturating_mul(88) / 100).max(to_money(0.1 * self.cpi));
-                        let oid = self.next_order_id;
-                        self.next_order_id += 1;
-                        st.insert_order(Order {
-                            order_id: oid,
-                            owner_id: "BANK".to_string(),
-                            side: OrderSide::Sell,
-                            station_id: sid.clone(),
-                            item_id,
-                            qty,
-                            total_qty: qty,
-                            price: ask_p,
-                            escrow_cash: 0,
-                            created_tick: tick,
-                        });
-                    }
-                }
-            }
-
-            // Drop in-flight ships belonging to dead NPC & list plots for BANK auction
-            self.in_flight.retain(|f| f.owner_id != *cid);
-            let land_base = self.planets[&comp.home_planet_id].primary_land_price(self.cpi);
-            for pl_id in comp.plots {
-                let mut released_slot: Option<SlotId> = None;
-                if let Some(pl) = self.plots.get_mut(&pl_id) {
-                    pl.owner_id = None;
-                    released_slot = Some(pl.slot_id);
-                    let blds = pl.building_ids.len() as f64;
-                    let ask_p = to_money((from_money(land_base) + blds * 150.0 * self.cpi) * 0.65)
-                        .max(to_money(50.0 * self.cpi));
-                    let lid = self.next_listing_id;
-                    self.next_listing_id += 1;
-                    self.planets
-                        .get_mut(&comp.home_planet_id)
-                        .unwrap()
-                        .land_listings
-                        .push(LandListing {
-                            listing_id: lid,
-                            plot_id: pl_id,
-                            seller_id: "BANK".to_string(),
-                            ask_price: ask_p,
-                            listed_tick: tick,
-                            debt_recovery: 0,
-                        });
-                }
-                if let Some(sid) = released_slot {
-                    self.planets
-                        .get_mut(&comp.home_planet_id)
-                        .unwrap()
-                        .set_tile_owner(sid, None, Some(pl_id));
                 }
             }
         }
-        dead
+
+        if let Some(home_p) = self.planets.get_mut(&comp.home_planet_id) {
+            home_p.bank.total_loans = home_p.bank.total_loans.saturating_sub(comp.debt);
+            home_p.bank.total_deposits = home_p.bank.total_deposits.saturating_sub(comp.savings);
+            credit_cash(&mut home_p.bank.reserves, returned_cash);
+        }
+
+        for (sid, items_map) in confiscated_station_inv {
+            if let Some(st) = self.stations.get_mut(&sid) {
+                for (item_id, qty) in items_map {
+                    if qty == 0 {
+                        continue;
+                    }
+                    let last_p = *st
+                        .last_trade_price
+                        .get(&item_id)
+                        .unwrap_or(&to_money(1.0));
+                    let ask_p =
+                        (last_p.saturating_mul(88) / 100).max(to_money(0.1 * self.cpi));
+                    let oid = self.next_order_id;
+                    self.next_order_id += 1;
+                    st.insert_order(Order {
+                        order_id: oid,
+                        owner_id: "BANK".to_string(),
+                        side: OrderSide::Sell,
+                        station_id: sid.clone(),
+                        item_id,
+                        qty,
+                        total_qty: qty,
+                        price: ask_p,
+                        escrow_cash: 0,
+                        created_tick: tick,
+                    });
+                }
+            }
+        }
+
+        self.in_flight.retain(|f| f.owner_id != cid);
+        for pl_id in comp.plots {
+            let mut plot_pid: Option<String> = None;
+            let mut released_slot: Option<SlotId> = None;
+            let mut ask_p = to_money(50.0 * self.cpi);
+            if let Some(pl) = self.plots.get_mut(&pl_id) {
+                pl.owner_id = None;
+                plot_pid = Some(pl.planet_id.clone());
+                released_slot = Some(pl.slot_id);
+                let land_base = self
+                    .planets
+                    .get(&pl.planet_id)
+                    .map(|p| p.primary_land_price(self.cpi))
+                    .unwrap_or_else(|| to_money(1000.0 * self.cpi));
+                let blds = pl.building_ids.len() as f64;
+                ask_p = to_money((from_money(land_base) + blds * 150.0 * self.cpi) * 0.65)
+                    .max(to_money(50.0 * self.cpi));
+            }
+            if let Some(pid) = plot_pid {
+                let lid = self.next_listing_id;
+                self.next_listing_id += 1;
+                if let Some(planet) = self.planets.get_mut(&pid) {
+                    planet.land_listings.push(LandListing {
+                        listing_id: lid,
+                        plot_id: pl_id,
+                        seller_id: "BANK".to_string(),
+                        ask_price: ask_p,
+                        listed_tick: tick,
+                        debt_recovery: 0,
+                    });
+                    if let Some(sid) = released_slot {
+                        planet.set_tile_owner(sid, None, Some(pl_id));
+                    }
+                }
+            }
+        }
+        true
     }
 
     /// Periodically markdown unsold BANK foreclosures & confiscated inventory; reclaim long-abandoned
@@ -3975,6 +3984,28 @@ impl World {
                 .or_insert_with(|| ("S1".to_string(), None));
         }
 
+        let mut npc_plot_counts: HashMap<&str, u32> = HashMap::new();
+        for pl in self.plots.values() {
+            if pl
+                .owner_id
+                .as_ref()
+                .is_some_and(|oid| self.companies.get(oid).is_some_and(|c| !c.is_player))
+            {
+                *npc_plot_counts.entry(pl.planet_id.as_str()).or_insert(0) += 1;
+            }
+        }
+        let mut npc_plot_cap_reached = std::collections::HashSet::new();
+        for pid in self.planets.keys() {
+            let cnt = npc_plot_counts.get(pid.as_str()).copied().unwrap_or(0);
+            if cnt >= self.npc_plot_cap_on(pid) {
+                npc_plot_cap_reached.insert(pid.clone());
+            }
+        }
+        let mut station_storage_capacities = HashMap::with_capacity(self.stations.len());
+        for sid in self.stations.keys() {
+            station_storage_capacities.insert(sid.clone(), self.station_storage_capacity(sid));
+        }
+
         SharedSnapshot {
             quotes: Arc::new(quotes),
             depths: Arc::new(depths),
@@ -3986,22 +4017,12 @@ impl World {
             public_tiles_by_planet: Arc::new(public_tiles_by_planet),
             public_companies: Arc::new(public_companies),
             routes: Arc::new(routes),
+            npc_plot_cap_reached,
+            station_storage_capacities,
             empty_depths: Arc::new(HashMap::new()),
             empty_orders: Arc::new(Vec::new()),
             empty_companies: Arc::new(Vec::new()),
         }
-    }
-
-    fn ship_counts_for(ships: &[Ship]) -> ShipCountsView {
-        let mut counts = ShipCountsView::default();
-        for s in ships {
-            match s.size {
-                ShipSize::Small => counts.small += 1,
-                ShipSize::Medium => counts.medium += 1,
-                ShipSize::Large => counts.large += 1,
-            }
-        }
-        counts
     }
 
     fn public_company_summary_for(
@@ -4023,8 +4044,6 @@ impl World {
             net_liquid: comp.cash + comp.savings - comp.debt,
             plots_count: comp.plots.len(),
             buildings_count,
-            ships_count: comp.ships.len(),
-            ships_by_size: Self::ship_counts_for(&comp.ships),
             open_orders_count,
         }
     }
@@ -4098,8 +4117,6 @@ impl World {
             net_liquid: comp.cash + comp.savings - comp.debt,
             plots_count: plots.len(),
             buildings_count,
-            ships_count: comp.ships.len(),
-            ships_by_size: Self::ship_counts_for(&comp.ships),
             building_counts,
             plots,
             open_orders_count: open_orders.len(),
@@ -4291,6 +4308,25 @@ impl World {
             )
         };
 
+        let mut ground_caps: HashMap<&str, u32> = HashMap::new();
+        for plot_id in &comp.plots {
+            let Some(pl) = self.plots.get(plot_id) else {
+                continue;
+            };
+            let mut add = 10_000u32;
+            for bid in &pl.building_ids {
+                if self
+                    .buildings
+                    .get(bid)
+                    .is_some_and(|b| b.building_type == "warehouse")
+                {
+                    add = add.saturating_add(20_000);
+                }
+            }
+            let e = ground_caps.entry(pl.planet_id.as_str()).or_insert(0);
+            *e = e.saturating_add(add);
+        }
+
         let mut planets_view = HashMap::with_capacity(shared.planet_templates.len());
         for (pid, sid, tmpl) in &shared.planet_templates {
             let mut pv = tmpl.clone();
@@ -4298,7 +4334,7 @@ impl World {
                 if let Some(p) = self.planets.get(pid) {
                     let reserved = (p.total_developable_plots / 10).max(1);
                     if p.unclaimed_plots_remaining <= reserved
-                        || self.npc_plot_count_on(pid) >= self.npc_plot_cap_on(pid)
+                        || shared.npc_plot_cap_reached.contains(pid)
                     {
                         pv.primary_land_price = None;
                     }
@@ -4306,21 +4342,25 @@ impl World {
             }
             if let Some(g) = comp.ground_inv.get(pid) {
                 pv.ground_store = g.clone();
+                pv.ground_storage_used = comp.physical_ground_used(pid, &self.catalog);
+            } else {
+                pv.ground_storage_used = 0;
             }
-            pv.ground_storage_used = comp.physical_ground_used(pid, &self.catalog);
-            pv.ground_storage_capacity = self.ground_storage_capacity(company_id, pid);
+            pv.ground_storage_capacity = ground_caps.get(pid.as_str()).copied().unwrap_or(0);
             if let Some(s) = comp.station_inv.get(sid) {
                 pv.station_store = s.clone();
             }
             planets_view.insert(pid.clone(), pv);
         }
 
-        let mut station_storage_used = HashMap::new();
-        let mut station_storage_capacities = HashMap::new();
-        for sid in self.stations.keys() {
-            station_storage_used.insert(sid.clone(), comp.physical_station_used(sid));
-            station_storage_capacities.insert(sid.clone(), self.station_storage_capacity(sid));
+        let mut station_storage_used = HashMap::with_capacity(comp.station_inv.len());
+        for sid in comp.station_inv.keys() {
+            let used = comp.physical_station_used(sid, &self.catalog);
+            if used > 0 {
+                station_storage_used.insert(sid.clone(), used);
+            }
         }
+        let station_storage_capacities = shared.station_storage_capacities.clone();
 
         Some(WorldSnapshot {
             tick: self.tick,

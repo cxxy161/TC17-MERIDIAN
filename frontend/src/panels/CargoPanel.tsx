@@ -152,14 +152,18 @@ export const CargoPanel: React.FC<PaneProps> = ({ params, setParams, openTemp })
   const totals = useMemo(() => {
     let items = 0;
     let qty = 0;
+    let physicalQty = 0;
     let value = 0;
     for (const r of rows) {
       if (r.qty <= 0) continue;
       items += 1;
       qty += r.qty;
+      if (!r.tags.includes('instant')) {
+        physicalQty += r.qty;
+      }
       value += r.value;
     }
-    return { items, qty, value };
+    return { items, qty, physicalQty, value };
   }, [rows]);
 
   const storageInfo = useMemo(() => {
@@ -168,14 +172,14 @@ export const CargoPanel: React.FC<PaneProps> = ({ params, setParams, openTemp })
       const pv = snapshot.planets[location.id];
       if (!pv) return null;
       return {
-        used: pv.ground_storage_used ?? totals.qty,
+        used: pv.ground_storage_used ?? totals.physicalQty,
         cap: pv.ground_storage_capacity ?? 0,
       };
     }
-    const used = snapshot.company.station_storage_used?.[location.id] ?? totals.qty;
+    const used = snapshot.company.station_storage_used?.[location.id] ?? totals.physicalQty;
     const cap = snapshot.company.station_storage_capacities?.[location.id] ?? (location.isHub ? 5000 : 10000);
     return { used, cap };
-  }, [location, snapshot, totals.qty]);
+  }, [location, snapshot, totals.physicalQty]);
 
   const picker = (
     <SearchSelect

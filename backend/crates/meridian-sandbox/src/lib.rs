@@ -2,6 +2,7 @@
 
 pub mod js_runner;
 pub mod npc;
+pub mod npc_fleet;
 pub mod runner;
 pub mod types;
 

@@ -26,6 +26,7 @@ import { ChangelogPanel } from '../panels/ChangelogPanel';
 import { FileExplorerPanel } from '../panels/FileExplorerPanel';
 import { MemoryPanel } from '../panels/MemoryPanel';
 import { SettingsPanel } from '../panels/SettingsPanel';
+import { AdminPanel } from '../panels/AdminPanel';
 
 const PANEL_COMPONENTS: Record<PaneKind, React.FC<PaneProps>> = {
   orbit: OrbitPanel,
@@ -51,6 +52,7 @@ const PANEL_COMPONENTS: Record<PaneKind, React.FC<PaneProps>> = {
   apidocs: ApiDocsPanel,
   changelog: ChangelogPanel,
   settings: SettingsPanel,
+  admin: AdminPanel,
 };
 
 export const PaneRenderer: React.FC<{

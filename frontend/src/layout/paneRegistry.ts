@@ -25,7 +25,8 @@ export type PaneKind =
   | 'console'
   | 'apidocs'
   | 'changelog'
-  | 'settings';
+  | 'settings'
+  | 'admin';
 
 export interface PaneParams {
   planetId?: string;
@@ -123,6 +124,7 @@ export const PANE_CATALOG: PaneMeta[] = [
     keywords: '更新 日志 版本 历史 修复 changelog',
   },
   { kind: 'settings', label: '个人设置', description: '账号信息、昵称密码、UI 缩放、更新日志与引导', group: '系统', keywords: '设置 账号 昵称 密码 会话 登出 关于 更新 引导' },
+  { kind: 'admin', label: '管理后台', description: '管理员全局遥测：停工率、满足率、舰队、金库与缺料瓶颈', group: '系统', keywords: '管理 后台 遥测 停工率 满足率 admin' },
 ];
 
 export const PANE_META_BY_KIND: Record<PaneKind, PaneMeta> = PANE_CATALOG.reduce(

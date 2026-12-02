@@ -1451,7 +1451,7 @@ export const ENTITY_ENTRIES: DocEntry[] = [
     group: '实体与数据结构',
     kind: '类型',
     summary: '全星系公司公开资产概览结构，由 Game.map.listCompanies 返回',
-    keywords: 'PublicCompanySummary 公司 摘要 netLiquid plotsCount buildingsCount shipsBySize',
+    keywords: 'PublicCompanySummary 公司 摘要 netLiquid plotsCount buildingsCount',
     blocks: [
       {
         kind: 'prose',
@@ -1467,8 +1467,6 @@ export const ENTITY_ENTRIES: DocEntry[] = [
           { name: 'netLiquid', type: 'number', desc: '公司净流动资金估值（现金 + 储蓄 - 负债）' },
           { name: 'plotsCount', type: 'number', desc: '持有工业地块数量' },
           { name: 'buildingsCount', type: 'number', desc: '已完工建筑数量' },
-          { name: 'shipsCount', type: 'number', desc: '飞船总数' },
-          { name: 'shipsBySize', type: '{ small: number; medium: number; large: number }', desc: '各船型数量分布' },
           { name: 'openOrdersCount', type: 'number', desc: '当前全星系活跃挂单数量' },
         ],
       },
@@ -1504,8 +1502,6 @@ export const ENTITY_ENTRIES: DocEntry[] = [
           { name: 'netLiquid', type: 'number', desc: '公司净流动资金估值' },
           { name: 'plotsCount', type: 'number', desc: '地块总数' },
           { name: 'buildingsCount', type: 'number', desc: '建筑总数' },
-          { name: 'shipsCount', type: 'number', desc: '飞船总数' },
-          { name: 'shipsBySize', type: '{ small: number; medium: number; large: number }', desc: '按规模分类飞船数量' },
           { name: 'buildingCounts', type: 'Record<string, number>', desc: '按建筑类型汇总的持有数量表' },
           {
             name: 'plots',

@@ -239,6 +239,46 @@ impl PriceBelief {
     }
 }
 
+/// ~100-tick rolling strategic context diagnosing company bottlenecks without hard freezes.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct StrategicContext {
+    pub stalled_rate_ema: f64,
+    pub fleet_busy_ema: f64,
+    pub ground_backlog_ema: f64,
+    pub land_util_ema: f64,
+    pub sample_ticks: u32,
+}
+
+impl StrategicContext {
+    #[inline]
+    pub fn shipping_pressure(&self) -> f64 {
+        (self.fleet_busy_ema * 0.60 + (self.ground_backlog_ema / 300.0).min(1.0) * 0.40)
+            .clamp(0.0, 1.0)
+    }
+
+    #[inline]
+    pub fn input_pressure(&self) -> f64 {
+        self.stalled_rate_ema.clamp(0.0, 1.0)
+    }
+
+    #[inline]
+    pub fn capacity_pressure(&self) -> f64 {
+        ((1.0 - self.stalled_rate_ema) * self.land_util_ema).clamp(0.0, 1.0)
+    }
+}
+
+/// Asynchronous per-NPC reinforcement-learning evolution state (500..=1500t period, no peer imitation).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct EvoState {
+    pub next_evo_tick: u64,
+    pub evo_last_tick: u64,
+    pub evo_baseline_worth: f64,
+    pub evo_reward_ema: f64,
+    pub evo_group: u8,
+    pub evo_delta: Vec<f64>,
+    pub rng_state: u64,
+}
+
 /// Private per-NPC persistent memory updated from real trade fills, production costs, and net cash flow.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct NpcMemory {
@@ -257,6 +297,21 @@ pub struct NpcMemory {
     pub profit_ema: f64,
     pub online_margin_adj: f64,
     pub online_risk_adj: f64,
+    /// ~100-tick rolling strategic context.
+    #[serde(default)]
+    pub strategic: StrategicContext,
+    /// Short-term per-ship task state.
+    #[serde(default)]
+    pub ship_tasks: HashMap<u64, crate::npc_fleet::ShipTask>,
+    /// Short-term soft recipe switch timestamps (`building_id -> tick`).
+    #[serde(default)]
+    pub last_recipe_tick: HashMap<u64, u64>,
+    /// Per-NPC self-evolved genome (initialized from assigned genome).
+    #[serde(default)]
+    pub active_genome: Option<NpcGenome>,
+    /// Asynchronous 500..=1500t RL self-evolution state.
+    #[serde(default)]
+    pub evo: EvoState,
 }
 
 fn belief_key(station_id: &str, item_id: &str) -> String {
@@ -297,8 +352,8 @@ impl NpcMemory {
         b.low = (new_mid - half_width).max(0.01);
         b.high = (new_mid + half_width).max(b.low * 1.04);
         if is_buy {
-            // Trade succeeded as buyer -> probe slightly tighter bid next time
-            b.bid_margin = (b.bid_margin - 0.015).clamp(-0.28, 0.30);
+            // Trade succeeded as buyer -> gently tighten bid margin toward equilibrium
+            b.bid_margin = (b.bid_margin * 0.85 - 0.015).clamp(-0.28, 3.5);
         } else {
             // Trade succeeded as seller -> probe slightly firmer margin next time
             b.ask_margin = (b.ask_margin + 0.020).clamp(-0.35, 0.65);
@@ -337,7 +392,8 @@ impl NpcMemory {
         b.low = (center - half).max(0.01);
         b.high = (center + half).max(b.low * 1.06);
         if is_buy {
-            b.bid_margin = (b.bid_margin + 0.030).clamp(-0.28, 0.30);
+            // Stockout / unfilled bid -> climb progressively toward downstream WTP
+            b.bid_margin = (b.bid_margin + 0.14).clamp(-0.28, 4.0);
         } else {
             b.ask_margin = (b.ask_margin - (0.045 + 0.06 * desperation)).clamp(-0.35, 0.65);
         }
@@ -372,10 +428,203 @@ impl NpcMemory {
             self.online_risk_adj *= 0.96;
         }
     }
+
+    /// Update ~100-tick strategic context EMAs and run asynchronous 500..=1500t RL self-evolution.
+    pub fn observe_strategic_and_evolve(
+        &mut self,
+        snap: &WorldSnapshot,
+        catalog: &ProductionCatalog,
+        base_genome: &NpcGenome,
+    ) {
+        // 1. Update ~100-tick rolling strategic EMAs (alpha = 0.02 -> ~98t horizon)
+        const ALPHA: f64 = 0.02;
+        let bld_total = snap.company.buildings.len();
+        let bld_stalled = snap
+            .company
+            .buildings
+            .iter()
+            .filter(|b| !b.active || b.idle_ticks > 0)
+            .count();
+        let stalled_now = if bld_total > 0 {
+            bld_stalled as f64 / bld_total as f64
+        } else {
+            0.0
+        };
+        let ship_total = snap.company.ships.len();
+        let ship_busy = snap.company.ships.iter().filter(|s| s.is_busy).count();
+        let busy_now = if ship_total > 0 {
+            ship_busy as f64 / ship_total as f64
+        } else {
+            1.0
+        };
+        let home_backlog = snap
+            .planets
+            .get(&snap.company.home_planet_id)
+            .map(|p| p.ground_storage_used as f64)
+            .unwrap_or(0.0);
+        let total_slots: u32 = snap.company.plots.iter().map(|p| p.capacity).sum();
+        let used_slots: u32 = snap.company.plots.iter().map(|p| p.used_slots).sum();
+        let land_now = if total_slots > 0 {
+            used_slots as f64 / total_slots as f64
+        } else {
+            1.0
+        };
+
+        if self.strategic.sample_ticks == 0 {
+            self.strategic.stalled_rate_ema = stalled_now;
+            self.strategic.fleet_busy_ema = busy_now;
+            self.strategic.ground_backlog_ema = home_backlog;
+            self.strategic.land_util_ema = land_now;
+        } else {
+            self.strategic.stalled_rate_ema =
+                self.strategic.stalled_rate_ema * (1.0 - ALPHA) + stalled_now * ALPHA;
+            self.strategic.fleet_busy_ema =
+                self.strategic.fleet_busy_ema * (1.0 - ALPHA) + busy_now * ALPHA;
+            self.strategic.ground_backlog_ema =
+                self.strategic.ground_backlog_ema * (1.0 - ALPHA) + home_backlog * ALPHA;
+            self.strategic.land_util_ema =
+                self.strategic.land_util_ema * (1.0 - ALPHA) + land_now * ALPHA;
+        }
+        self.strategic.sample_ticks = self.strategic.sample_ticks.saturating_add(1);
+
+        // 2. Estimate total net worth (liquid + land + buildings + ships + inventory) for delayed-reward RL
+        let cpi = snap.cpi.max(0.25);
+        let mut net_worth = from_money(snap.company.cash + snap.company.savings - snap.company.debt);
+        net_worth += (snap.company.plots.len() as f64) * 800.0 * cpi;
+        for b in &snap.company.buildings {
+            if let Some(bd) = catalog.buildings.get(&b.building_type) {
+                for q in &bd.build_cost {
+                    let rp = catalog.items.get(&q.item).map(|i| i.ref_price).unwrap_or(1.0);
+                    net_worth += (q.qty as f64) * rp * cpi * 0.7;
+                }
+            }
+        }
+        for s in &snap.company.ships {
+            let ship_item = match s.size {
+                meridian_core::ShipSize::Small => "ship_small",
+                meridian_core::ShipSize::Medium => "ship_medium",
+                meridian_core::ShipSize::Large => "ship_large",
+            };
+            let sp = catalog
+                .items
+                .get(ship_item)
+                .map(|i| i.ref_price * cpi)
+                .unwrap_or(580.0 * cpi);
+            net_worth += sp * 0.85;
+        }
+        for p in snap.planets.values() {
+            for (it, &q) in &p.ground_store {
+                if !catalog.is_instant_item(it) {
+                    let rp = catalog.items.get(it).map(|i| i.ref_price * cpi).unwrap_or(1.0);
+                    net_worth += (q as f64) * rp * 0.6;
+                }
+            }
+        }
+        for st in snap.company.station_stores.values() {
+            for (it, &q) in st {
+                if !catalog.is_instant_item(it) {
+                    let rp = catalog.items.get(it).map(|i| i.ref_price * cpi).unwrap_or(1.0);
+                    net_worth += (q as f64) * rp * 0.7;
+                }
+            }
+        }
+
+        // Initialize active_genome & asynchronous 500..=1500t RL schedule
+        if self.active_genome.is_none() {
+            self.active_genome = Some(base_genome.clone());
+        }
+        if self.evo.next_evo_tick == 0 {
+            let mut h = 0x9E37_79B9_7F4A_7C15u64 ^ snap.tick;
+            for b in snap.company.id.as_bytes() {
+                h = h.wrapping_mul(0x100000001b3).wrapping_add(*b as u64);
+            }
+            let mut rng = SplitMix64(h);
+            let period = 500 + (rng.next_u64() % 1001);
+            self.evo.rng_state = rng.next_u64();
+            self.evo.evo_last_tick = snap.tick;
+            self.evo.next_evo_tick = snap.tick.saturating_add(period);
+            self.evo.evo_baseline_worth = net_worth;
+            return;
+        }
+
+        if snap.tick < self.evo.next_evo_tick {
+            return;
+        }
+
+        let elapsed = snap.tick.saturating_sub(self.evo.evo_last_tick).max(1) as f64;
+        let reward = (net_worth - self.evo.evo_baseline_worth) / elapsed;
+        let Some(ref mut g) = self.active_genome else {
+            return;
+        };
+
+        // Evaluate previous trial perturbation
+        if !self.evo.evo_delta.is_empty() {
+            let improved = reward > self.evo.evo_reward_ema;
+            if improved {
+                self.evo.evo_reward_ema = self.evo.evo_reward_ema * 0.70 + reward * 0.30;
+            } else {
+                // Revert trial perturbation and nudge slightly in opposite direction
+                apply_genome_delta(g, self.evo.evo_group, &self.evo.evo_delta, -1.35);
+                self.evo.evo_reward_ema = self.evo.evo_reward_ema * 0.80 + reward * 0.20;
+            }
+        } else {
+            self.evo.evo_reward_ema = reward;
+        }
+
+        // Pick next sub-vector & generate small exploratory perturbation
+        let mut rng = SplitMix64(self.evo.rng_state ^ snap.tick);
+        self.evo.evo_group = (rng.next_u64() % 4) as u8;
+        let dim = match self.evo.evo_group {
+            0 => g.prod_w.len() + g.active_w.len(),
+            1 => g.buy_w.len() + g.sell_w.len() + g.price_off_w.len(),
+            2 => g.logi_w.len(),
+            _ => g.expand_w.len() + g.bank_w.len(),
+        };
+        let mut delta = Vec::with_capacity(dim);
+        for _ in 0..dim {
+            delta.push(rng.next_signed(0.12));
+        }
+        apply_genome_delta(g, self.evo.evo_group, &delta, 1.0);
+        self.evo.evo_delta = delta;
+        self.evo.evo_baseline_worth = net_worth;
+        self.evo.evo_last_tick = snap.tick;
+        let period = 500 + (rng.next_u64() % 1001);
+        self.evo.next_evo_tick = snap.tick.saturating_add(period);
+        self.evo.rng_state = rng.next_u64();
+    }
+}
+
+fn apply_genome_delta(g: &mut NpcGenome, group: u8, delta: &[f64], scale: f64) {
+    let apply = |slice: &mut [f64], offset: usize| -> usize {
+        for (i, w) in slice.iter_mut().enumerate() {
+            if let Some(&d) = delta.get(offset + i) {
+                *w = (*w + d * scale).clamp(-4.0, 4.0);
+            }
+        }
+        offset + slice.len()
+    };
+    match group {
+        0 => {
+            let o = apply(&mut g.prod_w, 0);
+            let _ = apply(&mut g.active_w, o);
+        }
+        1 => {
+            let o = apply(&mut g.buy_w, 0);
+            let o = apply(&mut g.sell_w, o);
+            let _ = apply(&mut g.price_off_w, o);
+        }
+        2 => {
+            let _ = apply(&mut g.logi_w, 0);
+        }
+        _ => {
+            let o = apply(&mut g.expand_w, 0);
+            let _ = apply(&mut g.bank_w, o);
+        }
+    }
 }
 
 #[inline]
-fn dot(w: &[f64], x: &[f64]) -> f64 {
+pub(crate) fn dot(w: &[f64], x: &[f64]) -> f64 {
     w.iter().zip(x.iter()).map(|(wi, xi)| wi * xi).sum()
 }
 
@@ -409,10 +658,17 @@ pub fn decide_npc_intents_with_memory(
     let debt_f = from_money(snap.company.debt).max(0.0);
     let net_liquid_f = cash_f + savings_f - debt_f;
     mem.observe_financials(snap.tick, net_liquid_f, cpi);
+    mem.observe_strategic_and_evolve(snap, catalog, genome);
+    let evolved_genome = mem.active_genome.clone().unwrap_or_else(|| genome.clone());
+    let genome = &evolved_genome;
+    let shipping_pressure = mem.strategic.shipping_pressure();
 
-    // Prune loss counters for demolished buildings
+    // Prune loss counters & short-term locks for demolished/packed entities
     let live_bids: HashSet<u64> = snap.company.buildings.iter().map(|b| b.id).collect();
     mem.building_loss_ticks.retain(|bid, _| live_bids.contains(bid));
+    mem.last_recipe_tick.retain(|bid, _| live_bids.contains(bid));
+    let live_sids: HashSet<u64> = snap.company.ships.iter().map(|s| s.id).collect();
+    mem.ship_tasks.retain(|sid, _| live_sids.contains(sid));
 
     let eff_risk = (genome.style.risk_appetite + mem.online_risk_adj).clamp(-1.0, 1.0);
     let eff_hoard = genome.style.hoard_mult.clamp(0.65, 1.75);
@@ -461,6 +717,15 @@ pub fn decide_npc_intents_with_memory(
         .collect();
     system_planet_stations.sort();
 
+    let mut items_with_demand: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    for p in snap.planets.values() {
+        for (it, &q) in &p.demands {
+            if q > 0 {
+                items_with_demand.insert(it.as_str());
+            }
+        }
+    }
+
     // Estimate realistic realizable sale price at `station` OR directly reachable planet stations
     let est_output_value = |station: &str, item_id: &str| -> f64 {
         let q_opt = snap.quotes.get(station).and_then(|m| m.get(item_id));
@@ -500,14 +765,12 @@ pub fn decide_npc_intents_with_memory(
                 }
             }
         }
-        let has_planet_demand = snap
-            .planets
-            .values()
-            .any(|p| p.demands.get(item_id).copied().unwrap_or(0) > 0);
+        let has_planet_demand = items_with_demand.contains(item_id);
+        let has_ask_oversupply = q_opt.is_some_and(|q| q.best_ask.is_some()) && !has_any_bid;
         if has_planet_demand && q_opt.is_some_and(|q| q.best_ask.is_none()) {
             val = val.max(ref_p * 1.8);
-        } else if !has_any_bid && !has_planet_demand {
-            val *= 0.20;
+        } else if !has_any_bid && !has_planet_demand && has_ask_oversupply {
+            val *= 0.60;
         }
         val.max(0.01)
     };
@@ -582,6 +845,224 @@ pub fn decide_npc_intents_with_memory(
         false
     };
 
+    // Downstream value propagation: compute internal shadow prices across 2 recipe hops
+    let mut internal_values: HashMap<String, f64> = HashMap::with_capacity(catalog.items.len());
+    for it_id in catalog.items.keys() {
+        internal_values.insert(it_id.clone(), est_output_value(&home_sid, it_id));
+    }
+    for _pass in 0..2 {
+        for r in catalog.recipes.values() {
+            if r.inputs.is_empty() {
+                continue;
+            }
+            let out_v: f64 = r
+                .outputs
+                .iter()
+                .filter(|o| o.item != "waste")
+                .map(|o| {
+                    (o.qty as f64)
+                        * internal_values
+                            .get(&o.item)
+                            .copied()
+                            .unwrap_or_else(|| ref_item_price(&o.item))
+                })
+                .sum();
+            let non_input_cost = r.labor_cost * cpi
+                + (r.power_cost as f64)
+                    * internal_values.get("power").copied().unwrap_or(1.5 * cpi);
+            let net_for_inputs = (out_v - non_input_cost).max(0.0);
+            if net_for_inputs <= 0.0 {
+                continue;
+            }
+            let total_in_qty: f64 = r
+                .inputs
+                .iter()
+                .filter(|i| i.item != "waste")
+                .map(|i| i.qty as f64)
+                .sum();
+            if total_in_qty <= 0.0 {
+                continue;
+            }
+            // Share 55% of downstream margin back to upstream inputs so upstream doesn't shut down
+            let implied_per_unit = (net_for_inputs / total_in_qty) * 0.55;
+            for inp in &r.inputs {
+                if inp.item == "waste" {
+                    continue;
+                }
+                let rp = ref_item_price(&inp.item);
+                let cur = internal_values.get(&inp.item).copied().unwrap_or(rp);
+                let capped = implied_per_unit.min(rp * 4.0);
+                if capped > cur {
+                    internal_values.insert(inp.item.clone(), capped);
+                }
+            }
+        }
+    }
+
+    // Leader Strategic Layer: self-production costs, reachable inputs & multi-facility portfolio hints
+    let mut self_producible_items: HashSet<String> = HashSet::new();
+    for bld in &snap.company.buildings {
+        if let Some(rids) = catalog.recipes_by_building.get(&bld.building_type) {
+            for rid in rids {
+                if let Some(r) = catalog.recipes.get(rid) {
+                    if r.enabled {
+                        for out in &r.outputs {
+                            if out.item != "waste" {
+                                self_producible_items.insert(out.item.clone());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut self_prod_cost: HashMap<String, f64> = HashMap::new();
+    for _pass in 0..2 {
+        for bld in &snap.company.buildings {
+            let b_sid = format!("ST:{}", bld.planet_id);
+            let Some(rids) = catalog.recipes_by_building.get(&bld.building_type) else {
+                continue;
+            };
+            for rid in rids {
+                let Some(r) = catalog.recipes.get(rid) else {
+                    continue;
+                };
+                if !r.enabled || r.outputs.is_empty() {
+                    continue;
+                }
+                let mut cost = r.labor_cost * cpi;
+                if r.power_cost > 0 {
+                    let pc = self_prod_cost
+                        .get("power")
+                        .copied()
+                        .unwrap_or_else(|| est_input_cost(&b_sid, "power"));
+                    cost += (r.power_cost as f64) * pc;
+                }
+                for inp in &r.inputs {
+                    if inp.item == "waste" {
+                        continue;
+                    }
+                    let ic = self_prod_cost
+                        .get(&inp.item)
+                        .copied()
+                        .unwrap_or_else(|| est_input_cost(&b_sid, &inp.item));
+                    cost += (inp.qty as f64) * ic;
+                }
+                let tot_out: f64 = r
+                    .outputs
+                    .iter()
+                    .filter(|o| o.item != "waste")
+                    .map(|o| o.qty as f64 * bld.efficiency)
+                    .sum();
+                if tot_out <= 0.0 {
+                    continue;
+                }
+                let unit_c = (cost / tot_out).max(0.01);
+                for out in &r.outputs {
+                    if out.item != "waste" {
+                        self_prod_cost
+                            .entry(out.item.clone())
+                            .and_modify(|e| {
+                                if unit_c < *e {
+                                    *e = unit_c;
+                                }
+                            })
+                            .or_insert(unit_c);
+                    }
+                }
+            }
+        }
+    }
+
+    let mut leader_recipe_hints: HashMap<u64, String> = HashMap::new();
+    {
+        let mut by_type: HashMap<&str, Vec<&meridian_core::snapshot::BuildingView>> = HashMap::new();
+        for bld in &snap.company.buildings {
+            by_type.entry(bld.building_type.as_str()).or_default().push(bld);
+        }
+        for (btype, mut blds) in by_type {
+            blds.sort_by_key(|b| b.id);
+            let Some(rids) = catalog.recipes_by_building.get(btype) else {
+                continue;
+            };
+            let b_sid = format!("ST:{}", blds[0].planet_id);
+            let mut ranked_recipes: Vec<(String, f64)> = Vec::new();
+            for rid in rids {
+                let Some(r) = catalog.recipes.get(rid) else {
+                    continue;
+                };
+                if !r.enabled {
+                    continue;
+                }
+                let reachable = r.inputs.iter().all(|inp| {
+                    if inp.item == "waste" {
+                        return true;
+                    }
+                    let is_inst = catalog.is_instant_item(&inp.item);
+                    let mkt = snap
+                        .quotes
+                        .get(&b_sid)
+                        .and_then(|m| m.get(&inp.item))
+                        .and_then(|q| q.best_ask)
+                        .is_some()
+                        || (!is_inst
+                            && snap
+                                .quotes
+                                .get(home_hub.as_str())
+                                .and_then(|m| m.get(&inp.item))
+                                .and_then(|q| q.best_ask)
+                                .is_some());
+                    self_producible_items.contains(&inp.item) || mkt
+                });
+                if !reachable {
+                    continue;
+                }
+                let mut in_c = r.labor_cost * cpi;
+                if r.power_cost > 0 {
+                    let pc = self_prod_cost
+                        .get("power")
+                        .copied()
+                        .unwrap_or_else(|| est_input_cost(&b_sid, "power"));
+                    in_c += (r.power_cost as f64) * pc;
+                }
+                for inp in &r.inputs {
+                    if inp.item == "waste" {
+                        continue;
+                    }
+                    let ic = self_prod_cost
+                        .get(&inp.item)
+                        .copied()
+                        .unwrap_or_else(|| est_input_cost(&b_sid, &inp.item));
+                    in_c += (inp.qty as f64) * ic;
+                }
+                let out_v: f64 = r
+                    .outputs
+                    .iter()
+                    .filter(|o| o.item != "waste")
+                    .map(|o| {
+                        let iv = internal_values
+                            .get(&o.item)
+                            .copied()
+                            .unwrap_or_else(|| ref_item_price(&o.item));
+                        (o.qty as f64) * iv
+                    })
+                    .sum();
+                let ideal_margin = ((out_v - in_c) / in_c.max(1.0)).clamp(-1.0, 4.0);
+                if ideal_margin > 0.02 {
+                    ranked_recipes.push((rid.clone(), ideal_margin));
+                }
+            }
+            ranked_recipes.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+            if !ranked_recipes.is_empty() {
+                for (idx, bld) in blds.into_iter().enumerate() {
+                    let pick_idx = idx % ranked_recipes.len().min(3);
+                    leader_recipe_hints.insert(bld.id, ranked_recipes[pick_idx].0.clone());
+                }
+            }
+        }
+    }
+
     // 1. Production Head + Glut Circuit Breaker + Active Industry Switching (DemolishFacility)
     let mut avg_margin_sum = 0.0;
     let mut avg_margin_cnt = 0usize;
@@ -626,14 +1107,19 @@ pub fn decide_npc_intents_with_memory(
                 in_cost += r.power_cost as f64 * est_input_cost(&b_sid, "power");
             }
             let mut min_cov = 1.0f64;
-            let mut missing_inputs = 0usize;
+            let mut unreachable_missing = 0usize;
+            let mut reachable_missing = 0usize;
             for inp in &r.inputs {
-                let unit_in = mem
+                let mkt_in = mem
                     .cost_basis
                     .get(&inp.item)
                     .copied()
                     .filter(|&c| c > 0.0)
                     .unwrap_or_else(|| est_input_cost(&b_sid, &inp.item));
+                let unit_in = match self_prod_cost.get(&inp.item) {
+                    Some(&sc) if sc < mkt_in => sc * 0.75 + mkt_in * 0.25,
+                    _ => mkt_in,
+                };
                 in_cost += inp.qty as f64 * unit_in;
                 if inp.item == "waste" {
                     let own_w = p_ground.and_then(|g| g.get("waste")).copied().unwrap_or(0);
@@ -643,7 +1129,7 @@ pub fn decide_npc_intents_with_memory(
                         .map(|p| p.waste_backlog)
                         .unwrap_or(0);
                     if own_w + city_w < inp.qty {
-                        missing_inputs += 1;
+                        unreachable_missing += 1;
                         min_cov = 0.0;
                     } else {
                         min_cov = min_cov.min(
@@ -673,14 +1159,16 @@ pub fn decide_npc_intents_with_memory(
                         .and_then(|m| m.get(&inp.item))
                         .and_then(|q| q.best_ask)
                         .is_some();
-                let market_ok = local_ask || hub_ask;
+                let self_ok = self_producible_items.contains(&inp.item);
+                let market_ok = local_ask || hub_ask || self_ok;
                 let have_tot = have_g + have_s;
-                let cov = if market_ok {
-                    (have_tot as f64 / inp.qty.max(1) as f64).max(0.6)
+                let cov = if have_tot >= inp.qty {
+                    have_tot as f64 / inp.qty.max(1) as f64
+                } else if market_ok {
+                    reachable_missing += 1;
+                    (have_tot as f64 / inp.qty.max(1) as f64).max(0.55)
                 } else {
-                    if have_tot < inp.qty {
-                        missing_inputs += 1;
-                    }
+                    unreachable_missing += 1;
                     have_tot as f64 / inp.qty.max(1) as f64
                 };
                 min_cov = min_cov.min(cov.clamp(0.0, 2.0));
@@ -693,16 +1181,19 @@ pub fn decide_npc_intents_with_memory(
                     .and_then(|m| m.get("power"))
                     .and_then(|q| q.best_ask)
                     .is_some();
-                let pwr_cov = if pwr_ask {
-                    (pwr_have as f64 / r.power_cost.max(1) as f64).max(0.6)
+                let pwr_self = self_producible_items.contains("power");
+                let pwr_cov = if pwr_have >= r.power_cost {
+                    pwr_have as f64 / r.power_cost.max(1) as f64
+                } else if pwr_ask || pwr_self {
+                    reachable_missing += 1;
+                    (pwr_have as f64 / r.power_cost.max(1) as f64).max(0.55)
                 } else {
-                    if pwr_have < r.power_cost {
-                        missing_inputs += 1;
-                    }
+                    unreachable_missing += 1;
                     pwr_have as f64 / r.power_cost.max(1) as f64
                 };
                 min_cov = min_cov.min(pwr_cov.clamp(0.0, 2.0));
             }
+            let missing_inputs = unreachable_missing;
 
             let mut out_val = 0.0;
             let mut out_stock_ratio = 0.0;
@@ -711,15 +1202,27 @@ pub fn decide_npc_intents_with_memory(
             let mut unmet_survival_shortage = false;
 
             for out in &r.outputs {
-                let mut p = est_output_value(&b_sid, &out.item);
+                let market_p = est_output_value(&b_sid, &out.item);
+                let shadow_p = internal_values.get(&out.item).copied().unwrap_or(market_p);
+                let mut p = market_p.max(shadow_p * 0.85);
                 let tot_have = company_total_stock(&out.item);
                 let local_have = p_ground.and_then(|g| g.get(&out.item)).copied().unwrap_or(0)
                     + p_st.and_then(|s| s.get(&out.item)).copied().unwrap_or(0);
-                let sat_thresh = (out.qty.max(1) as f64) * 32.0 * eff_hoard;
+                let has_planet_dem = items_with_demand.contains(out.item.as_str());
+                let sat_mult = if has_planet_dem || shadow_p > ref_item_price(&out.item) * 1.25 {
+                    3.5
+                } else {
+                    1.0
+                };
+                let sat_thresh = (out.qty.max(1) as f64) * 32.0 * eff_hoard * sat_mult;
                 let hard_glut_cap = sat_thresh * 1.45;
                 let has_bid = has_active_market_bid(&b_sid, &out.item);
                 let is_fuel_low =
                     Some(out.item.as_str()) == fuel_item && company_fuel < 24;
+                let ground_room_ok = snap
+                    .planets
+                    .get(&bld.planet_id)
+                    .is_none_or(|pv| pv.ground_storage_used + out.qty * 4 < pv.ground_storage_capacity);
 
                 let is_essential = catalog
                     .items
@@ -736,10 +1239,10 @@ pub fn decide_npc_intents_with_memory(
                     p *= 1.45;
                 }
 
-                if !(is_fuel_low || (has_bid && (local_have as f64) < hard_glut_cap))
-                    && (tot_have as f64) >= hard_glut_cap
+                if !(is_fuel_low || ((has_bid || has_planet_dem) && ground_room_ok && (local_have as f64) < hard_glut_cap))
+                    && ((tot_have as f64) >= hard_glut_cap || !ground_room_ok)
                 {
-                    // Glutted output without buyers keeps accumulating waste/cost -> turn off!
+                    // Glutted output without buyers or storage full -> turn off!
                 } else {
                     all_outputs_glutted = false;
                 }
@@ -774,14 +1277,30 @@ pub fn decide_npc_intents_with_memory(
             let margin = ((out_val - in_cost) / in_cost.max(1.0)).clamp(-1.0, 3.0);
             let out_stock = out_stock_ratio / r.outputs.len().max(1) as f64;
             let mut score = dot(&genome.prod_w, &[margin, min_cov, out_stock, scale_cash, 1.0]);
-            if missing_inputs > 0 {
-                score -= 4.0 * (missing_inputs as f64);
+            if margin < -0.10 {
+                // Losing recipe that would shut the plant down should never beat profitable reachable alternatives
+                score -= 2.5;
+            }
+            if unreachable_missing > 0 {
+                score -= 4.0 * (unreachable_missing as f64);
+            }
+            if reachable_missing > 0 {
+                score -= 0.35 * (reachable_missing as f64);
+            }
+            if leader_recipe_hints.get(&bld.id).is_some_and(|h| h == rid) {
+                score += 0.80;
             }
             if unmet_survival_shortage && missing_inputs == 0 {
                 score += 1.5;
             }
             if all_outputs_glutted {
                 score -= 6.0;
+            }
+            // Soft short-term switching hysteresis (only when currently active; paused plants eagerly switch)
+            if bld.active && rid == &bld.recipe_id {
+                let last_sw = mem.last_recipe_tick.get(&bld.id).copied().unwrap_or(0);
+                let age = snap.tick.saturating_sub(last_sw) as f64;
+                score += 0.25 * (-age / 12.0).exp();
             }
             if score > best_score {
                 best_score = score;
@@ -868,12 +1387,32 @@ pub fn decide_npc_intents_with_memory(
                         if alt_margin >= 0.22 && alt_margin > best_margin + 0.25 {
                             demolish_candidate = Some((bld.plot_id, bld.id));
                         }
+                    } else if loss_count >= 420 {
+                        // Chronic zombie facility (>420t stalled/unprofitable): salvage 50% mats & free slot,
+                        // unless its chosen recipe outputs a good with active city demand on this planet.
+                        let serves_city_demand = catalog
+                            .recipes
+                            .get(chosen_rid)
+                            .is_some_and(|rec| {
+                                rec.outputs.iter().any(|o| {
+                                    snap.planets
+                                        .get(&bld.planet_id)
+                                        .and_then(|p| p.demands.get(&o.item))
+                                        .copied()
+                                        .unwrap_or(0)
+                                        > 0
+                                })
+                            });
+                        if !serves_city_demand {
+                            demolish_candidate = Some((bld.plot_id, bld.id));
+                        }
                     }
                 }
             }
         }
 
         if chosen_rid != bld.recipe_id && intents.len() < MAX_INTENTS_PER_TICK {
+            mem.last_recipe_tick.insert(bld.id, snap.tick);
             intents.push(Intent::SetRecipe {
                 building_id: bld.id,
                 recipe_id: chosen_rid.to_string(),
@@ -930,7 +1469,8 @@ pub fn decide_npc_intents_with_memory(
                 }
                 for inp in &rec.inputs {
                     if inp.item != "waste" {
-                        *needed_items.entry(inp.item.clone()).or_insert(0) += inp.qty * 3;
+                        let mult = if catalog.is_instant_item(&inp.item) { 3 } else { 6 };
+                        *needed_items.entry(inp.item.clone()).or_insert(0) += inp.qty * mult;
                         let in_cap = ((rec_out_val - rec.labor_cost * cpi).max(0.1)
                             / inp.qty.max(1) as f64)
                             * 0.85;
@@ -1397,16 +1937,24 @@ pub fn decide_npc_intents_with_memory(
                 && (b_score > -0.65 || urgent_rep_here > 0)
                 && cash_f > ref_p.min(last_p) * 1.2
             {
-                // Cap willing buy price strictly by downstream economics & sane ref multiple (no bid spirals!)
+                // Cap willing buy price by downstream economics (WTP); during stockout, do not pin to stale last_p
                 let econ_cap = item_max_willing_pay
                     .get(*item_id)
                     .copied()
                     .unwrap_or_else(|| ref_p * 2.5);
-                let hard_bid_cap = econ_cap
-                    .max(ref_p * 1.4)
-                    .min(ref_p * 8.0)
-                    .min(last_p.max(ref_p) * 2.4)
-                    .min(band_cap_f * 0.80);
+                let is_stockout_need = q.best_ask.is_none() && need_target > 0;
+                let hard_bid_cap = if is_stockout_need {
+                    econ_cap
+                        .max(ref_p * 2.0)
+                        .min(ref_p * 8.0)
+                        .min(band_cap_f * 0.90)
+                } else {
+                    econ_cap
+                        .max(ref_p * 1.4)
+                        .min(ref_p * 8.0)
+                        .min(last_p.max(ref_p) * 2.4)
+                        .min(band_cap_f * 0.80)
+                };
 
                 let bid_p = if let Some(ba) = q.best_ask {
                     let ba_f = from_money(ba);
@@ -1416,8 +1964,12 @@ pub fn decide_npc_intents_with_memory(
                         hard_bid_cap.max(0.02)
                     }
                 } else {
-                    let base = last_p.min(ref_p * 2.0).max(belief.mid() * 0.85);
-                    (base * (1.0 + belief.bid_margin).clamp(0.65, 1.35))
+                    let base = if is_stockout_need {
+                        last_p.max(belief.mid()).max(ref_p * 0.65)
+                    } else {
+                        last_p.min(ref_p * 2.0).max(belief.mid() * 0.85)
+                    };
+                    (base * (1.0 + belief.bid_margin).clamp(0.65, 4.5))
                         .min(hard_bid_cap)
                         .max(0.02)
                 };
@@ -1545,8 +2097,9 @@ pub fn decide_npc_intents_with_memory(
         }
     }
 
-    // Deploy idle ship hulls sitting in home ground_store when company has < 2 vessels
-    if snap.company.ships.len() < 2 && intents.len() < MAX_INTENTS_PER_TICK {
+    // Deploy idle ship hulls sitting in home ground_store or station_stores when company has < 5 vessels
+    if snap.company.ships.len() < 5 && intents.len() < MAX_INTENTS_PER_TICK {
+        let mut deployed = false;
         if let Some(hg) = snap.planets.get(home_pid).map(|p| &p.ground_store) {
             for ship_item in ["ship_large", "ship_medium", "ship_small"] {
                 if hg.get(ship_item).copied().unwrap_or(0) > 0 {
@@ -1555,23 +2108,28 @@ pub fn decide_npc_intents_with_memory(
                         ship_type: ship_item.to_string(),
                         qty: 1,
                     });
+                    deployed = true;
                     break;
+                }
+            }
+        }
+        if !deployed {
+            if let Some(st) = snap.company.station_stores.get(&home_sid) {
+                for ship_item in ["ship_large", "ship_medium", "ship_small"] {
+                    if st.get(ship_item).copied().unwrap_or(0) > 0 {
+                        intents.push(Intent::DeployShip {
+                            location: home_sid.clone(),
+                            ship_type: ship_item.to_string(),
+                            qty: 1,
+                        });
+                        break;
+                    }
                 }
             }
         }
     }
 
-    // 3. Logistics Head: ship repair priority, direct planet-to-planet trade, NO blind Hub dumping
-    let candidate_nodes: Vec<String> = {
-        let mut nodes = vec![home_pid.clone(), home_sid.clone(), home_hub.clone()];
-        for (pid, pv) in &snap.planets {
-            if pid != home_pid && pv.system_id == home_sys {
-                nodes.push(format!("ST:{pid}"));
-            }
-        }
-        nodes
-    };
-
+    // 3. Independent Fleet & Logistics Subsystem (coupled via internal_values, needed_items & shared ledger)
     let mut loc_used_this_tick: HashMap<(String, String), u32> = HashMap::new();
     for ((sid, it), &q) in &st_sold_this_tick {
         *loc_used_this_tick.entry((sid.clone(), it.clone())).or_insert(0) += q;
@@ -1583,496 +2141,26 @@ pub fn decide_npc_intents_with_memory(
         *loc_used_this_tick.entry((pid.clone(), it.clone())).or_insert(0) += q;
     }
 
-    for ship in &snap.company.ships {
-        if intents.len() >= MAX_INTENTS_PER_TICK || ship.is_busy {
-            continue;
-        }
-        let loc_is_st = ship.location.starts_with("ST:");
-        let loc_store = if loc_is_st {
-            snap.company.station_stores.get(&ship.location)
-        } else {
-            snap.planets.get(&ship.location).map(|p| &p.ground_store)
-        };
-        let avail_at_loc = |it: &str, raw: u32| -> u32 {
-            let used = loc_used_this_tick
-                .get(&(ship.location.clone(), it.to_string()))
-                .copied()
-                .unwrap_or(0);
-            raw.saturating_sub(used)
-        };
-
-        let rep_need = ship.size.repair_cost();
-        let rep_qty = repair_item
-            .and_then(|rit| loc_store.and_then(|s| s.get(rit)).copied().map(|r| avail_at_loc(rit, r)))
-            .unwrap_or(0);
-        let rep_score = dot(
-            &genome.repair_w,
-            &[
-                1.0 - (ship.durability / 100.0).clamp(0.0, 1.0),
-                (rep_qty as f64 / rep_need.max(1) as f64).clamp(0.0, 1.0),
-                1.0,
-            ],
-        );
-        if ship.durability < 80.0 && rep_qty >= rep_need && (rep_score > 0.15 || ship.durability < 45.0)
-        {
-            if let Some(rit) = repair_item {
-                *loc_used_this_tick
-                    .entry((ship.location.clone(), rit.to_string()))
-                    .or_insert(0) += rep_need;
-            }
-            intents.push(Intent::RepairShip { ship_id: ship.id });
-            continue;
-        }
-        let Some(src_store) = loc_store else {
-            continue;
-        };
-        let fuel_have = match fuel_item {
-            Some(fit) => src_store
-                .get(fit)
-                .copied()
-                .map(|r| avail_at_loc(fit, r))
-                .unwrap_or(0),
-            None => u32::MAX,
-        };
-        if ship.fuel < ship.fuel_capacity / 2 && fuel_have > 0 && intents.len() < MAX_INTENTS_PER_TICK {
-            let need = ship.fuel_capacity.saturating_sub(ship.fuel).min(fuel_have);
-            if need > 0 {
-                if let Some(fit) = fuel_item {
-                    *loc_used_this_tick
-                        .entry((ship.location.clone(), fit.to_string()))
-                        .or_insert(0) += need;
-                }
-                intents.push(Intent::RefuelShip {
-                    ship_id: ship.id,
-                    amount: Some(need),
-                });
-                continue;
-            }
-        }
-        let adj_fuel_req = |base_f: u32, from: &str, to: &str| -> u32 {
-            let is_surface_hop =
-                from.strip_prefix("ST:") == Some(to) || to.strip_prefix("ST:") == Some(from);
-            if is_surface_hop {
-                base_f.saturating_mul(ship.size.launch_fuel())
-            } else {
-                // +1 fuel buffer against step 0a Keplerian orbit drift
-                base_f.saturating_add(1)
-            }
-        };
-
-        // Run emergency repair_shuttle BEFORE the < 20% freeze so ships at 12..20% durability
-        // can still make one hop home to pick up local repair parts instead of locking forever.
-        let mut repair_shuttle: Option<(&str, u32, Vec<(String, u32)>)> = None;
-        if ship.durability < 55.0 && ship.durability > 10.0 {
-            if let Some(rit) = repair_item {
-                let home_g_rep = snap
-                    .planets
-                    .get(home_pid)
-                    .and_then(|p| p.ground_store.get(rit))
-                    .copied()
-                    .unwrap_or(0);
-                let home_st_rep = snap
-                    .company
-                    .station_stores
-                    .get(&home_sid)
-                    .and_then(|m| m.get(rit))
-                    .copied()
-                    .unwrap_or(0);
-                if ship.location != *home_pid && home_g_rep >= rep_need {
-                    if let Some((_, bf)) = snap.route_cost(&ship.location, home_pid) {
-                        let f = adj_fuel_req(bf, &ship.location, home_pid);
-                        if ship.fuel >= f {
-                            repair_shuttle = Some((home_pid.as_str(), f, Vec::new()));
-                        }
-                    }
-                } else if ship.location == *home_pid && home_st_rep >= rep_need {
-                    if let Some((_, bf)) = snap.route_cost(&ship.location, &home_sid) {
-                        let f = adj_fuel_req(bf, &ship.location, &home_sid);
-                        let ret_f = snap
-                            .route_cost(&home_sid, home_pid)
-                            .map(|r| adj_fuel_req(r.1, &home_sid, home_pid))
-                            .unwrap_or(2);
-                        if ship.fuel >= f + ret_f {
-                            repair_shuttle = Some((home_sid.as_str(), f, Vec::new()));
-                        }
-                    }
-                }
-            }
-        }
-        if let Some((dest, _req_f, cargo)) = repair_shuttle {
-            intents.push(Intent::DispatchShip {
-                ship_id: ship.id,
-                from: ship.location.clone(),
-                to: dest.to_string(),
-                cargo,
-            });
-            continue;
-        }
-
-        // Severely damaged ship without reachable parts: stay put to avoid marooning at 0% durability
-        if ship.durability < 20.0 {
-            continue;
-        }
-
-        let mut best_route: Option<(&str, f64, u32, Vec<(String, u32)>)> = None;
-        for dest in &candidate_nodes {
-            if dest == &ship.location {
-                continue;
-            }
-            let Some((ticks, base_fuel_req)) = snap.route_cost(&ship.location, dest) else {
-                continue;
-            };
-            let fuel_req = adj_fuel_req(base_fuel_req, &ship.location, dest);
-            let home_land_f = if ship.location == home_sid && dest == &home_hub {
-                snap.route_cost(&home_sid, home_pid)
-                    .map(|r| adj_fuel_req(r.1, &home_sid, home_pid))
-                    .unwrap_or(2)
-            } else {
-                0
-            };
-            if ship.fuel < fuel_req + home_land_f {
-                continue;
-            }
-
-            let src_sid = if loc_is_st {
-                ship.location.clone()
-            } else {
-                format!("ST:{}", ship.location)
-            };
-            let dst_is_st = dest.starts_with("ST:");
-            let dst_sid = if dst_is_st {
-                dest.clone()
-            } else {
-                format!("ST:{dest}")
-            };
-
-            let mut scored_cargo: Vec<(String, u32, f64)> = Vec::new();
-            let mut rem_cap = ship.capacity;
-            let mut pack: Vec<(String, u32)> = Vec::new();
-            let mut total_score = 0.0;
-
-            let mut reserved_return_fuel = 0u32;
-            if let Some(fit) = fuel_item {
-                if !loc_is_st && dst_is_st {
-                    let dst_fuel = snap
-                        .company
-                        .station_stores
-                        .get(dest)
-                        .and_then(|m| m.get(fit))
-                        .copied()
-                        .unwrap_or(0);
-                    let target_ret = (fuel_req * 3).max(4).min(8);
-                    if dst_fuel < target_ret && fuel_have > fuel_req {
-                        let spare = (target_ret - dst_fuel)
-                            .min(fuel_have - fuel_req)
-                            .min(rem_cap / 2);
-                        if spare > 0 {
-                            reserved_return_fuel = spare;
-                            rem_cap -= spare;
-                            pack.push((fit.to_string(), spare));
-                        }
-                    }
-                } else if loc_is_st && dest == &home_hub {
-                    let ret_fuel = snap
-                        .route_cost(&home_hub, &home_sid)
-                        .map(|r| r.1)
-                        .unwrap_or(fuel_req);
-                    let hub_fuel = snap
-                        .company
-                        .station_stores
-                        .get(&home_hub)
-                        .and_then(|m| m.get(fit))
-                        .copied()
-                        .unwrap_or(0);
-                    if hub_fuel < ret_fuel {
-                        let need_ret = ret_fuel - hub_fuel;
-                        if fuel_have < fuel_req + need_ret {
-                            continue;
-                        }
-                        let spare = need_ret.min(rem_cap / 2);
-                        if spare > 0 {
-                            reserved_return_fuel = spare;
-                            rem_cap -= spare;
-                            pack.push((fit.to_string(), spare));
-                        }
-                    }
-                } else if loc_is_st && dest == home_pid {
-                    let home_g_fuel = snap
-                        .planets
-                        .get(home_pid)
-                        .and_then(|p| p.ground_store.get(fit))
-                        .copied()
-                        .unwrap_or(0);
-                    if home_g_fuel < 2 && fuel_have < fuel_req + 3 {
-                        continue;
-                    }
-                    if home_g_fuel < 10 && fuel_have > fuel_req {
-                        let spare = (10 - home_g_fuel)
-                            .min(fuel_have - fuel_req)
-                            .min(rem_cap / 2);
-                        if spare > 0 {
-                            reserved_return_fuel = spare;
-                            rem_cap -= spare;
-                            pack.push((fit.to_string(), spare));
-                        }
-                    }
-                }
-            }
-
-            for (item_id, &raw_have) in src_store {
-                let have = avail_at_loc(item_id, raw_have);
-                if have == 0 || catalog.is_instant_item(item_id) {
-                    continue;
-                }
-                let avail_take = if Some(item_id.as_str()) == fuel_item {
-                    have.saturating_sub(fuel_req + reserved_return_fuel)
-                } else {
-                    have
-                };
-                if avail_take == 0 {
-                    continue;
-                }
-
-                let is_needed_home = needed_items.contains_key(item_id);
-                let is_consumer_good = catalog
-                    .items
-                    .get(item_id)
-                    .is_some_and(|i| i.role == ItemRole::PlanetSupply);
-                let p_src = est_input_cost(&src_sid, item_id);
-                let dst_bid = snap
-                    .quotes
-                    .get(&dst_sid)
-                    .and_then(|m| m.get(item_id))
-                    .and_then(|q| q.best_bid)
-                    .map(from_money);
-                let p_dst = dst_bid.unwrap_or_else(|| est_output_value(&dst_sid, item_id));
-                let mut price_diff = ((p_dst - p_src) / p_src.max(0.01)).clamp(-1.0, 2.0);
-
-                if dest == home_pid && is_needed_home {
-                    price_diff = price_diff.max(1.25);
-                } else if !loc_is_st && dest == &home_sid {
-                    let keep_here = needed_items.get(item_id).copied().unwrap_or(0);
-                    if avail_take > keep_here {
-                        let st_backlog = snap
-                            .company
-                            .station_stores
-                            .get(&home_sid)
-                            .and_then(|m| m.get(item_id))
-                            .copied()
-                            .unwrap_or(0);
-                        price_diff = price_diff.max(0.85);
-                        if dst_bid.is_some() {
-                            price_diff = (price_diff + 0.55).min(2.5);
-                        } else if st_backlog >= 60 {
-                            price_diff = (price_diff - 0.45).max(0.15);
-                        }
-                    } else {
-                        continue;
-                    }
-                } else if dest == &home_hub && loc_is_st {
-                    // NEVER dump zero-bid consumer goods onto ST:HUB; only seed non-consumer items in small lots when HUB lacks asks.
-                    if is_needed_home {
-                        continue;
-                    }
-                    let hub_bid_ok = dst_bid.is_some_and(|hb| hb >= p_src * 1.08);
-                    let dst_ask = snap
-                        .quotes
-                        .get(&dst_sid)
-                        .and_then(|m| m.get(item_id))
-                        .and_then(|q| q.best_ask);
-                    let hub_own_qty = snap
-                        .company
-                        .station_stores
-                        .get(&home_hub)
-                        .and_then(|m| m.get(item_id))
-                        .copied()
-                        .unwrap_or(0);
-                    let can_seed_hub = !is_consumer_good
-                        && genome.style.trade_focus >= 0.40
-                        && dst_ask.is_none()
-                        && hub_own_qty < 12
-                        && avail_take >= 8;
-                    if !hub_bid_ok && !can_seed_hub {
-                        continue;
-                    }
-                    price_diff = if hub_bid_ok { price_diff.max(0.70) } else { 0.40 };
-                } else if dst_is_st && dest != &home_sid {
-                    // Direct interplanetary sale only when destination planet station actually bids above cost+fuel!
-                    if is_needed_home && ship.location == home_sid {
-                        continue;
-                    }
-                    let fuel_unit_c = est_input_cost(&src_sid, fuel_item.unwrap_or("fuel"));
-                    let trip_fuel_cost = fuel_req as f64 * fuel_unit_c * 2.0;
-                    let expected_gross = dst_bid.unwrap_or(0.0) * avail_take.min(ship.capacity) as f64;
-                    if dst_bid.is_none_or(|b| b < p_src * 1.08) || expected_gross < trip_fuel_cost * 2.0 {
-                        continue;
-                    }
-                    price_diff = price_diff.max(0.90);
-                }
-
-                let avail_r = (avail_take as f64 / ship.capacity.max(1) as f64).clamp(0.0, 1.0);
-                let fuel_r = (fuel_req as f64 / (ticks.max(1) as f64 * 10.0)).clamp(0.0, 1.0);
-                let s = dot(&genome.logi_w, &[price_diff, avail_r, fuel_r, 1.0]);
-                if s > 0.25 {
-                    let cap_take = if !loc_is_st && dest == &home_sid {
-                        let keep_here = needed_items.get(item_id).copied().unwrap_or(0);
-                        if is_needed_home {
-                            avail_take.saturating_sub(keep_here)
-                        } else {
-                            avail_take
-                        }
-                    } else if dest == &home_hub && loc_is_st && dst_bid.is_none() {
-                        // Limit cold-start seed lots sent to empty ST:HUB books to bound storage rent.
-                        let hub_own_qty = snap
-                            .company
-                            .station_stores
-                            .get(&home_hub)
-                            .and_then(|m| m.get(item_id))
-                            .copied()
-                            .unwrap_or(0);
-                        avail_take.min(12u32.saturating_sub(hub_own_qty))
-                    } else {
-                        avail_take
-                    };
-                    if cap_take > 0 {
-                        scored_cargo.push((item_id.clone(), cap_take, s));
-                    }
-                }
-            }
-
-            scored_cargo
-                .sort_by(|a, b| b.2.partial_cmp(&a.2).unwrap_or(std::cmp::Ordering::Equal));
-            let mut non_fuel_added = false;
-            for (it, max_q, s) in scored_cargo {
-                if rem_cap == 0 {
-                    break;
-                }
-                let take = max_q.min(rem_cap);
-                if take > 0 {
-                    rem_cap -= take;
-                    total_score += s * (take as f64 / ship.capacity.max(1) as f64);
-                    if Some(it.as_str()) == fuel_item && reserved_return_fuel > 0 {
-                        if let Some(existing) = pack.iter_mut().find(|(k, _)| k == &it) {
-                            existing.1 += take;
-                        } else {
-                            pack.push((it, take));
-                        }
-                    } else {
-                        pack.push((it, take));
-                    }
-                    non_fuel_added = true;
-                }
-            }
-
-            if non_fuel_added
-                && !pack.is_empty()
-                && best_route
-                    .as_ref()
-                    .map(|br| total_score > br.1)
-                    .unwrap_or(true)
-            {
-                best_route = Some((dest.as_str(), total_score, fuel_req, pack));
-            } else if best_route.is_none() {
-                if let Some(fit) = fuel_item {
-                    let has_needed_at = |sid_key: &str| -> bool {
-                        snap.company
-                            .station_stores
-                            .get(sid_key)
-                            .map(|m| {
-                                m.iter().any(|(it, &q)| {
-                                    q > 0 && !catalog.is_instant_item(it) && needed_items.contains_key(it)
-                                })
-                            })
-                            .unwrap_or(false)
-                    };
-                    if loc_is_st && dest == home_pid {
-                        let ground_backlog: u32 = snap
-                            .planets
-                            .get(home_pid)
-                            .map(|p| {
-                                p.ground_store
-                                    .iter()
-                                    .filter(|&(ref it, &q)| {
-                                        let keep = needed_items.get(it.as_str()).copied().unwrap_or(0);
-                                        q > keep
-                                            && Some(it.as_str()) != fuel_item
-                                            && !catalog.is_instant_item(it.as_str())
-                                    })
-                                    .map(|(it, &q)| q - needed_items.get(it.as_str()).copied().unwrap_or(0))
-                                    .sum()
-                            })
-                            .unwrap_or(0);
-                        let home_g_fuel = snap
-                            .planets
-                            .get(home_pid)
-                            .and_then(|p| p.ground_store.get(fit))
-                            .copied()
-                            .unwrap_or(0);
-                        if (ground_backlog >= 2 || home_g_fuel < 8)
-                            && fuel_have >= fuel_req + 1
-                            && ship.capacity >= 1
-                        {
-                            let spare_fuel = if home_g_fuel < 8 && fuel_have >= fuel_req + 2 {
-                                (fuel_have - fuel_req - 1).min(8).min(ship.capacity)
-                            } else {
-                                1
-                            };
-                            best_route = Some((
-                                dest.as_str(),
-                                0.35,
-                                fuel_req,
-                                vec![(fit.to_string(), spare_fuel)],
-                            ));
-                        }
-                    } else if (!loc_is_st
-                        && dest == &home_sid
-                        && (has_needed_at(&home_sid) || has_needed_at(&home_hub)))
-                        || (ship.location == home_sid && dest == &home_hub && has_needed_at(&home_hub))
-                    {
-                        if fuel_have >= fuel_req * 2 + 1 && ship.capacity >= 1 {
-                            best_route =
-                                Some((dest.as_str(), 0.30, fuel_req, vec![(fit.to_string(), 1)]));
-                        }
-                    } else if ship.location == home_hub
-                        && dest == &home_sid
-                        && fuel_have >= fuel_req + 1
-                        && ship.capacity >= 1
-                    {
-                        let ret_land = snap
-                            .route_cost(&home_sid, home_pid)
-                            .map(|r| adj_fuel_req(r.1, &home_sid, home_pid))
-                            .unwrap_or(2);
-                        let carry_f = if fuel_have >= fuel_req + ret_land + 1 {
-                            (ret_land + 1).min(ship.capacity)
-                        } else {
-                            1
-                        };
-                        best_route =
-                            Some((dest.as_str(), 0.25, fuel_req, vec![(fit.to_string(), carry_f)]));
-                    }
-                }
-            }
-        }
-
-        if let Some((dest, _score, req_f, cargo)) = best_route {
-            if let Some(fit) = fuel_item {
-                *loc_used_this_tick
-                    .entry((ship.location.clone(), fit.to_string()))
-                    .or_insert(0) += req_f;
-            }
-            for (it, q) in &cargo {
-                *loc_used_this_tick
-                    .entry((ship.location.clone(), it.clone()))
-                    .or_insert(0) += *q;
-            }
-            intents.push(Intent::DispatchShip {
-                ship_id: ship.id,
-                from: ship.location.clone(),
-                to: dest.to_string(),
-                cargo,
-            });
-        }
-    }
+    let fleet_ctx = crate::npc_fleet::FleetContext {
+        snap,
+        catalog,
+        genome,
+        home_pid,
+        home_sid: &home_sid,
+        home_hub: &home_hub,
+        home_sys: &home_sys,
+        fuel_item,
+        repair_item,
+        needed_items: &needed_items,
+        internal_values: &internal_values,
+        shipping_pressure,
+    };
+    crate::npc_fleet::run_fleet_tasks(
+        &fleet_ctx,
+        &mut mem.ship_tasks,
+        &mut loc_used_this_tick,
+        &mut intents,
+    );
 
     // 4. Expansion & Bank Head (economic friction / ROI-gated instead of fixed hard building/plot caps)
     if intents.len() < MAX_INTENTS_PER_TICK {
@@ -2095,12 +2183,49 @@ pub fn decide_npc_intents_with_memory(
         };
         let exp_score = dot(&genome.expand_w, &[scale_cash, free_ratio, avg_margin, 1.0])
             + eff_risk * 0.25
-            - genome.style.trade_focus.max(0.0) * 0.20;
+            - genome.style.trade_focus.max(0.0) * 0.20
+            + mem.strategic.capacity_pressure() * 0.20
+            - shipping_pressure * 0.20;
         let bld_cnt = snap.company.buildings.len();
         let min_exp_cash = safety_cash_floor + (bld_cnt as f64 + 1.0) * 220.0 * cpi;
         let has_building_site_in_progress = !snap.company.sites.is_empty();
 
-        if !has_building_site_in_progress
+        // Coupled Fleet Expansion: when ~100t shipping_pressure is high and cash allows, buy another vessel
+        let mut bought_ship = false;
+        if shipping_pressure > 0.48
+            && snap.company.ships.len() < 4
+            && cash_f > safety_cash_floor * 1.4
+            && active_orders_left > 0
+        {
+            'ship_search: for st_id in [&home_sid, &home_hub] {
+                for ship_item in ["ship_medium", "ship_small"] {
+                    let already_owned = total_owned_item(ship_item) > 0;
+                    if already_owned {
+                        continue;
+                    }
+                    if let Some(q) = snap.quotes.get(st_id.as_str()).and_then(|m| m.get(ship_item)) {
+                        if let Some(ba) = q.best_ask {
+                            let ba_f = from_money(ba);
+                            let ref_s = ref_item_price(ship_item);
+                            if ba_f <= ref_s * 1.8 && cash_f > ba_f + safety_cash_floor {
+                                intents.push(Intent::CreateOrder {
+                                    station_id: st_id.clone(),
+                                    side: OrderSide::Buy,
+                                    item_id: ship_item.to_string(),
+                                    qty: 1,
+                                    price: ba,
+                                });
+                                bought_ship = true;
+                                break 'ship_search;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if !bought_ship
+            && !has_building_site_in_progress
             && exp_score > 0.55
             && avg_margin > 0.05
             && cash_f > min_exp_cash
@@ -2338,6 +2463,8 @@ where
                     };
                     let mut out_v = 0.0;
                     let mut all_glutted = !r.outputs.is_empty();
+                    let p_depths = snap.depths.get(&p_sid);
+                    let p_demands = snap.planets.get(&target_plot.planet_id).map(|p| &p.demands);
                     for o in &r.outputs {
                         let sat = o.qty.max(1) as f64 * 32.0 * eff_hoard;
                         let tot = company_total_stock(&o.item) as f64;
@@ -2345,7 +2472,25 @@ where
                             all_glutted = false;
                         }
                         let disc = if tot > sat { (sat / tot).clamp(0.1, 1.0) } else { 1.0 };
-                        out_v += o.qty as f64 * eff * est_output_value(&p_sid, &o.item) * disc;
+                        // Uniform output market absorption vs existing ask overhang across all products
+                        let (bid_depth, ask_depth) = p_depths
+                            .and_then(|m| m.get(&o.item))
+                            .map(|(bids, asks)| {
+                                (
+                                    bids.iter().map(|l| l.qty).sum::<u32>(),
+                                    asks.iter().map(|l| l.qty).sum::<u32>(),
+                                )
+                            })
+                            .unwrap_or((0, 0));
+                        let city_dem = p_demands
+                            .and_then(|d| d.get(&o.item))
+                            .copied()
+                            .unwrap_or(0);
+                        let absorption =
+                            (city_dem as f64 * 4.0) + (bid_depth as f64) + (o.qty.max(1) as f64 * 24.0);
+                        let saturation_util =
+                            (absorption / (absorption + ask_depth as f64)).clamp(0.15, 1.0);
+                        out_v += o.qty as f64 * eff * est_output_value(&p_sid, &o.item) * disc * saturation_util;
                     }
                     out_v *= waste_util;
                     let in_v: f64 = r.labor_cost * snap.cpi.max(0.25)

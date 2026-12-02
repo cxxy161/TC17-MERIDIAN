@@ -127,7 +127,7 @@ export function useEntitySearch(opts: UseEntitySearchOptions = {}): EntityOption
           key: `company-${c.id}`,
           group: '公司',
           label: c.name,
-          sub: `#${i + 1} · ${homeName} · 净流动 ${c.net_liquid.toLocaleString(undefined, { maximumFractionDigits: 1 })} · 地块 ${c.plots_count} · 飞船 ${c.ships_count}`,
+          sub: `#${i + 1} · ${homeName} · 净流动 ${c.net_liquid.toLocaleString(undefined, { maximumFractionDigits: 1 })} · 地块 ${c.plots_count}`,
           keywords: `${c.id} ${c.name} ${c.home_planet_id} ${homeName} 公司 企业 ${c.is_player ? '玩家 player' : 'npc'}`,
           badge: c.is_player ? '玩家' : 'NPC',
           content: { kind: 'company', params: { companyId: c.id } },

@@ -49,7 +49,6 @@ export const RankingPanel: React.FC<PaneProps> = ({ openTemp }) => {
               <th className="px-2 py-1.5 font-normal">母星</th>
               <th className="px-2 py-1.5 font-normal text-right">地块</th>
               <th className="px-2 py-1.5 font-normal text-right">建筑</th>
-              <th className="px-2 py-1.5 font-normal text-right">飞船</th>
               <th className="px-2 py-1.5 font-normal text-right">挂单</th>
               <th className="px-3 py-1.5 text-right font-normal">公开净流动资产</th>
             </tr>
@@ -78,7 +77,6 @@ export const RankingPanel: React.FC<PaneProps> = ({ openTemp }) => {
                 </td>
                 <td className="px-2 py-1.5 text-right text-slate-300">{r.plots_count ?? 0}</td>
                 <td className="px-2 py-1.5 text-right text-slate-300">{r.buildings_count ?? 0}</td>
-                <td className="px-2 py-1.5 text-right text-slate-300">{r.ships_count ?? 0}</td>
                 <td className="px-2 py-1.5 text-right text-amber-300/90">{r.open_orders_count ?? 0}</td>
                 <td className="px-3 py-1.5 text-right text-sky-300 font-semibold">
                   {r.net_liquid.toLocaleString(undefined, { maximumFractionDigits: 1 })}

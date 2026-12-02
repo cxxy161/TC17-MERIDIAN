@@ -105,6 +105,7 @@ pub fn build_router(engine: SharedEngine, dist_dir: Option<PathBuf>) -> Router {
         .route("/api/onboarding/setup", post(onboarding_setup_handler))
         .route("/api/account", get(account_handler).patch(update_account_handler))
         .route("/api/account/password", post(change_password_handler))
+        .route("/api/account/restart", post(restart_company_handler))
         .route("/api/account/sessions/revoke", post(revoke_sessions_handler))
         .route("/api/account/layouts", get(get_layouts_handler).put(put_layouts_handler))
         .route("/ws", get(ws_handler))
@@ -632,8 +633,6 @@ async fn company_detail_handler(
         "net_liquid": from_money(detail.net_liquid),
         "plots_count": detail.plots_count,
         "buildings_count": detail.buildings_count,
-        "ships_count": detail.ships_count,
-        "ships_by_size": detail.ships_by_size,
         "building_counts": detail.building_counts,
         "plots": plots,
         "open_orders_count": detail.open_orders_count,
@@ -1959,6 +1958,22 @@ async fn onboarding_setup_handler(
         return Err(ApiError::new(status, err));
     }
 
+    let updated = eng
+        .store
+        .user_by_id(user.user.id)
+        .unwrap_or_else(|| user.user.clone());
+    let needs = compute_needs_onboarding(&eng, &updated);
+    Ok(Json(user_json(&updated, needs)))
+}
+
+async fn restart_company_handler(
+    State(engine): State<SharedEngine>,
+    user: AuthUser,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let mut eng = engine.lock().await;
+    if let Err(err) = eng.restart_player_company(user.user.id, &user.user.company_id) {
+        return Err(ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, err));
+    }
     let updated = eng
         .store
         .user_by_id(user.user.id)

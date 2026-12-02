@@ -108,10 +108,15 @@ impl Company {
             .unwrap_or(0)
     }
 
-    pub fn physical_station_used(&self, sid: &str) -> u32 {
+    pub fn physical_station_used(&self, sid: &str, catalog: &ProductionCatalog) -> u32 {
         self.station_inv
             .get(sid)
-            .map(|m| m.values().copied().fold(0u32, |acc, q| acc.saturating_add(q)))
+            .map(|m| {
+                m.iter()
+                    .filter(|(it, _)| !catalog.is_instant_item(it))
+                    .map(|(_, &q)| q)
+                    .fold(0u32, |acc, q| acc.saturating_add(q))
+            })
             .unwrap_or(0)
     }
 }

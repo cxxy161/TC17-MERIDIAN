@@ -8,6 +8,7 @@ import {
   LogOut,
   Monitor,
   RefreshCw,
+  RotateCcw,
   SlidersHorizontal,
   Sparkles,
   User,
@@ -258,6 +259,9 @@ export const SettingsPanel: React.FC<PaneProps> = ({ openTemp }) => {
   const [revokeAllBusy, setRevokeAllBusy] = useState(false);
   const [confirmRevokeAll, setConfirmRevokeAll] = useState(false);
   const [sessionsError, setSessionsError] = useState<string | null>(null);
+  const [confirmRestart, setConfirmRestart] = useState(false);
+  const [restartBusy, setRestartBusy] = useState(false);
+  const [restartError, setRestartError] = useState<string | null>(null);
 
   const [nickSaved, flashNickSaved] = useSavedFlag();
   const [pwdSaved, flashPwdSaved] = useSavedFlag();
@@ -445,6 +449,20 @@ export const SettingsPanel: React.FC<PaneProps> = ({ openTemp }) => {
 
   /* ------------------------------------------------------------- rendering */
 
+  const submitRestart = async () => {
+    setRestartBusy(true);
+    setRestartError(null);
+    try {
+      const nextUser = await accountApi.restartCompany();
+      setUser(nextUser);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) return;
+      setRestartError(errMessage(err));
+    } finally {
+      if (mountedRef.current) setRestartBusy(false);
+    }
+  };
+
   const renderAccount = () => (
     <div className="space-y-3">
       <div className="flex items-start justify-between gap-2 border-b border-sky-500/15 pb-2">
@@ -604,6 +622,49 @@ export const SettingsPanel: React.FC<PaneProps> = ({ openTemp }) => {
             <span className="mono text-[9px] text-slate-500">建议混合大小写与数字</span>
           </div>
         </form>
+      </div>
+
+      <div className="border-t border-rose-500/20 pt-3">
+        <div className="flex items-center gap-1.5">
+          <RotateCcw size={12} className="shrink-0 text-rose-400" />
+          <span className="mono text-[10px] tracking-[0.18em] text-rose-300">重新开始</span>
+        </div>
+        <div className="mono mt-1.5 text-[9px] leading-relaxed text-slate-400">
+          将按破产 NPC 同等规则清算当前公司全部资金、库存、挂单、地块与飞船，并重新选择星球与职业开局。
+        </div>
+        {restartError && <div className="mt-2"><ErrorBox text={restartError} /></div>}
+        <div className="mt-2 flex items-center gap-2 flex-wrap">
+          {!confirmRestart ? (
+            <button
+              type="button"
+              onClick={() => setConfirmRestart(true)}
+              className={SMALL_BTN_DANGER}
+            >
+              <RotateCcw size={11} />
+              重新开始游戏
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                disabled={restartBusy}
+                onClick={() => void submitRestart()}
+                className={SMALL_BTN_DANGER}
+              >
+                {restartBusy ? <Loader2 size={11} className="animate-spin" /> : <RotateCcw size={11} />}
+                确认清算并重开
+              </button>
+              <button
+                type="button"
+                disabled={restartBusy}
+                onClick={() => setConfirmRestart(false)}
+                className={SMALL_BTN}
+              >
+                取消
+              </button>
+            </>
+          )}
+        </div>
       </div>
 
       <div className="border-t border-slate-700/60 pt-3">

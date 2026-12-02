@@ -289,6 +289,16 @@ export const accountApi = {
     });
   },
 
+  restartCompany(): Promise<SessionUser> {
+    return accountRequest<SessionUser>('/api/account/restart', {
+      method: 'POST',
+    });
+  },
+
+  adminOverview<T = unknown>(): Promise<T> {
+    return accountRequest<T>('/api/admin/overview');
+  },
+
   revokeSessions(
     target: { session_id: string | number } | { all: true },
   ): Promise<{ ok: boolean }> {

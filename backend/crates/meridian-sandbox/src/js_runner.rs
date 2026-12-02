@@ -10,7 +10,7 @@ use std::time::Instant;
 use meridian_core::{
     checked_notional, from_money, price_in_band, to_money, BankOpKind, BuildingId, Intent,
     ListingId, Money, Order, OrderId, OrderSide, PlotId, ProductionCatalog, PublicCompanySummary,
-    ShipCountsView, ShipId, WorldSnapshot, ERR_BUSY, ERR_FULL, ERR_INVALID_ARGS,
+    ShipId, WorldSnapshot, ERR_BUSY, ERR_FULL, ERR_INVALID_ARGS,
     ERR_INVALID_TARGET, ERR_NOT_ENOUGH_CREDITS, ERR_NOT_ENOUGH_RESOURCES, ERR_NOT_FOUND,
     ERR_NOT_OWNER, ERR_NO_PATH, MAX_ACTIVE_ORDERS_PER_COMPANY, MAX_INTENTS_PER_TICK,
     MAX_ORDER_QTY, OK,
@@ -285,8 +285,6 @@ struct JsPublicCompanySummary<'a> {
     net_liquid: f64,
     plots_count: usize,
     buildings_count: usize,
-    ships_count: usize,
-    ships_by_size: &'a ShipCountsView,
     open_orders_count: usize,
 }
 
@@ -317,8 +315,6 @@ struct JsPublicCompanyDetail<'a> {
     net_liquid: f64,
     plots_count: usize,
     buildings_count: usize,
-    ships_count: usize,
-    ships_by_size: ShipCountsView,
     building_counts: BTreeMap<String, u32>,
     plots: Vec<JsPublicCompanyPlot>,
     open_orders_count: usize,
@@ -351,8 +347,6 @@ fn to_js_company_summary(c: &PublicCompanySummary) -> JsPublicCompanySummary<'_>
         net_liquid: from_money(c.net_liquid),
         plots_count: c.plots_count,
         buildings_count: c.buildings_count,
-        ships_count: c.ships_count,
-        ships_by_size: &c.ships_by_size,
         open_orders_count: c.open_orders_count,
     }
 }
@@ -1504,8 +1498,6 @@ fn install_host_bindings<'js>(
                     net_liquid: from_money(d.net_liquid),
                     plots_count: d.plots_count,
                     buildings_count: d.buildings_count,
-                    ships_count: d.ships_count,
-                    ships_by_size: d.ships_by_size,
                     building_counts: d.building_counts,
                     plots,
                     open_orders_count: d.open_orders_count,

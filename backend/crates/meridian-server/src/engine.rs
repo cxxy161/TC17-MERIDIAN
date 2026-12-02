@@ -37,9 +37,6 @@ pub struct LeaderboardRow {
     pub net_liquid: f64,
     pub plots_count: usize,
     pub buildings_count: usize,
-    pub ships_count: usize,
-    #[serde(default)]
-    pub ships_by_size: meridian_core::ShipCountsView,
     pub open_orders_count: usize,
 }
 
@@ -223,7 +220,7 @@ impl GameEngine {
 
         let (events_tx, _) = broadcast::channel(64);
 
-        let max_npcs = env_npc_count("MERIDIAN_MAX_NPCS", 72);
+        let max_npcs = env_npc_count("MERIDIAN_MAX_NPCS", 10_000);
         let init_npcs = env_npc_count("MERIDIAN_INIT_NPCS", 48).min(max_npcs.max(48));
 
         if let Some(mut restored_world) = store.load_world()? {
@@ -591,6 +588,26 @@ impl GameEngine {
         Ok(())
     }
 
+    /// 玩家在个人设置选择「重新开始」：按破产 NPC 同等规则清算名下全部资产，重置脚本内存并进入重新开局流程。
+    pub fn restart_player_company(
+        &mut self,
+        user_id: i64,
+        company_id: &str,
+    ) -> Result<(), String> {
+        self.world.liquidate_company(company_id, self.world.tick);
+        self.world_dirty = true;
+        let bundle = PlayerScriptBundle::single_main(STARTER_PLAYER_JS);
+        self.store.save_player_bundle(company_id, &bundle)?;
+        self.store.save_player_memory(company_id, "{}", true)?;
+        self.saved_player_memories
+            .insert(company_id.to_string(), ("{}".to_string(), true));
+        self.runner.set_player_script(company_id, bundle);
+        self.runner.last_tick_feedback.remove(company_id);
+        self.store.set_user_onboarding(user_id, true)?;
+        self.flush_persistence()?;
+        Ok(())
+    }
+
     pub fn mark_player_memory_saved(&mut self, company_id: &str, memory_json: &str, enabled: bool) {
         self.saved_player_memories
             .insert(company_id.to_string(), (memory_json.to_string(), enabled));
@@ -931,14 +948,32 @@ impl GameEngine {
         } else {
             ranked.iter().map(|r| r.1.as_str()).collect()
         };
-        let genome = if pool.len() >= 2 && seq % 5 != 0 {
+        let genome = if seq % 4 == 0 && !ranked.is_empty() {
+            // Innovator: inherit #1 top company's self-evolved genome + light exploratory mutation
+            let top_cid = ranked[0].1.as_str();
+            let top_g = self
+                .runner
+                .npc_memories
+                .get(top_cid)
+                .and_then(|m| m.active_genome.as_ref())
+                .or_else(|| self.runner.npc_genomes.get(top_cid))
+                .cloned()
+                .unwrap_or_default();
+            NpcGenome::crossover_mutate(&top_g, &top_g, seq.wrapping_mul(1315423911), 0.08)
+        } else if pool.len() >= 2 && seq % 5 != 0 {
             // Diverse niche-balanced evolution (PSRO / quality-diversity style):
             // preserve top performers across distinct `NpcGenome::niche_bucket` personality quadrants
             // instead of letting a single top-quartile wealth cluster monoculture the whole server.
             let mut niche_elites: std::collections::BTreeMap<(u8, u8), Vec<&str>> =
                 std::collections::BTreeMap::new();
             for &cid in &pool {
-                if let Some(g) = self.runner.npc_genomes.get(cid) {
+                if let Some(g) = self
+                    .runner
+                    .npc_memories
+                    .get(cid)
+                    .and_then(|m| m.active_genome.as_ref())
+                    .or_else(|| self.runner.npc_genomes.get(cid))
+                {
                     niche_elites.entry(g.niche_bucket()).or_default().push(cid);
                 }
             }
@@ -954,14 +989,18 @@ impl GameEngine {
                 let cid_b = list_b[((seq as usize) / buckets.len()) % list_b.len().min(2).max(1)];
                 let ga = self
                     .runner
-                    .npc_genomes
+                    .npc_memories
                     .get(cid_a)
+                    .and_then(|m| m.active_genome.as_ref())
+                    .or_else(|| self.runner.npc_genomes.get(cid_a))
                     .cloned()
                     .unwrap_or_default();
                 let gb = self
                     .runner
-                    .npc_genomes
+                    .npc_memories
                     .get(cid_b)
+                    .and_then(|m| m.active_genome.as_ref())
+                    .or_else(|| self.runner.npc_genomes.get(cid_b))
                     .cloned()
                     .unwrap_or_default();
                 NpcGenome::crossover_mutate(&ga, &gb, seq.wrapping_mul(1315423911), 0.15)
@@ -1028,9 +1067,6 @@ impl GameEngine {
             .max(1.0);
 
         let init_target = (self.init_npcs as f64).max(1.0);
-        let per_planet_ceiling = ((max_global_npcs as f64 / planet_order.len().max(1) as f64) * 1.45)
-            .ceil()
-            .max(42.0) as usize;
         for (pid, cc, hab) in &planet_order {
             if total_npcs >= max_global_npcs {
                 break;
@@ -1039,12 +1075,8 @@ impl GameEngine {
                 continue;
             };
             let w = 1.0 + (*cc as f64).sqrt() * 1.8 + *hab * 1.6;
-            let min_p = ((init_target * w / total_p_weight).round() as usize)
-                .clamp(4, per_planet_ceiling);
-            let cap_p = ((min_p as f64 * 1.65).ceil() as usize + (p.population / 500.0) as usize)
-                .min(self.world.npc_plot_cap_on(pid) as usize)
-                .min(per_planet_ceiling)
-                .max(min_p);
+            let min_p = ((init_target * w / total_p_weight).round() as usize).max(4);
+            let cap_p = self.world.npc_plot_cap_on(pid) as usize;
             let mut cur_on_p = self
                 .world
                 .companies
@@ -1375,14 +1407,6 @@ impl GameEngine {
                     .filter_map(|pid| self.world.plots.get(pid))
                     .map(|pl| pl.building_ids.len())
                     .sum();
-                let mut ships_by_size = meridian_core::ShipCountsView::default();
-                for s in &c.ships {
-                    match s.size {
-                        meridian_core::ShipSize::Small => ships_by_size.small += 1,
-                        meridian_core::ShipSize::Medium => ships_by_size.medium += 1,
-                        meridian_core::ShipSize::Large => ships_by_size.large += 1,
-                    }
-                }
                 LeaderboardRow {
                     id: c.id.clone(),
                     name: c.name.clone(),
@@ -1391,8 +1415,6 @@ impl GameEngine {
                     net_liquid: from_money(c.cash + c.savings - c.debt),
                     plots_count: c.plots.len(),
                     buildings_count,
-                    ships_count: c.ships.len(),
-                    ships_by_size,
                     open_orders_count: order_counts.get(c.id.as_str()).copied().unwrap_or(0),
                 }
             })
@@ -1650,13 +1672,21 @@ impl GameEngine {
         let mut total_buildings = 0usize;
         let mut active_buildings = 0usize;
         let mut idle_buildings = 0usize;
+        let mut running_buildings = 0usize;
+        let mut stalled_buildings = 0usize;
+        let mut paused_buildings = 0usize;
+        let mut buildings_by_type: BTreeMap<String, [usize; 4]> = BTreeMap::new(); // [total, running, stalled, paused]
         let mut missing_inputs: HashMap<String, usize> = HashMap::new();
         for b in self.world.buildings.values() {
             total_buildings += 1;
+            let entry = buildings_by_type.entry(b.building_type.clone()).or_insert([0; 4]);
+            entry[0] += 1;
             if b.active {
                 active_buildings += 1;
                 if b.idle_ticks > 0 {
                     idle_buildings += 1;
+                    stalled_buildings += 1;
+                    entry[2] += 1;
                     if let (Some(r), Some(comp)) = (
                         self.world.catalog.recipes.get(&b.recipe_id),
                         self.world.companies.get(&b.owner_id),
@@ -1670,9 +1700,39 @@ impl GameEngine {
                             *missing_inputs.entry("power".to_string()).or_insert(0) += 1;
                         }
                     }
+                } else {
+                    running_buildings += 1;
+                    entry[1] += 1;
                 }
+            } else {
+                paused_buildings += 1;
+                entry[3] += 1;
             }
         }
+        let buildings_by_type_json: serde_json::Map<String, serde_json::Value> = buildings_by_type
+            .into_iter()
+            .map(|(bt, [t, r, s, p])| {
+                (
+                    bt,
+                    serde_json::json!({
+                        "total": t,
+                        "running": r,
+                        "stalled": s,
+                        "paused": p,
+                    }),
+                )
+            })
+            .collect();
+        let operating_rate_pct = if total_buildings > 0 {
+            (running_buildings as f64 / total_buildings as f64) * 100.0
+        } else {
+            0.0
+        };
+        let stall_rate_pct = if total_buildings > 0 {
+            ((stalled_buildings + paused_buildings) as f64 / total_buildings as f64) * 100.0
+        } else {
+            0.0
+        };
         let mut missing_inputs_top: Vec<serde_json::Value> = missing_inputs
             .into_iter()
             .map(|(item_id, count)| serde_json::json!({ "item_id": item_id, "idle_count": count }))
@@ -1704,6 +1764,81 @@ impl GameEngine {
         let total_developable_plots: u32 = self.world.planets.values().map(|p| p.total_developable_plots).sum();
         let total_unclaimed_plots: u32 = self.world.planets.values().map(|p| p.unclaimed_plots_remaining).sum();
         let total_listed_plots: usize = self.world.planets.values().map(|p| p.land_listings.len()).sum();
+        let owned_plots = self.world.plots.values().filter(|pl| pl.owner_id.is_some()).count();
+
+        let mut total_ships = 0usize;
+        let mut busy_ships = 0usize;
+        let mut ships_small = 0usize;
+        let mut ships_medium = 0usize;
+        let mut ships_large = 0usize;
+        let mut total_cash = 0.0f64;
+        let mut total_savings = 0.0f64;
+        let mut total_debt = 0.0f64;
+        for c in self.world.companies.values() {
+            total_cash += from_money(c.cash);
+            total_savings += from_money(c.savings);
+            total_debt += from_money(c.debt);
+            for s in &c.ships {
+                total_ships += 1;
+                if s.is_busy(self.world.tick) {
+                    busy_ships += 1;
+                }
+                match s.size {
+                    ShipSize::Small => ships_small += 1,
+                    ShipSize::Medium => ships_medium += 1,
+                    ShipSize::Large => ships_large += 1,
+                }
+            }
+        }
+        let ship_utilization_pct = if total_ships > 0 {
+            (busy_ships as f64 / total_ships as f64) * 100.0
+        } else {
+            0.0
+        };
+
+        let mut total_population = 0.0f64;
+        let mut total_treasuries = 0.0f64;
+        let mut total_bank_reserves = 0.0f64;
+        let mut total_city_demand_qty = 0u64;
+        let mut total_city_bought_qty = 0u64;
+        let mut planet_fulfillment: Vec<serde_json::Value> = Vec::new();
+        let mut sorted_pids: Vec<&String> = self.world.planets.keys().collect();
+        sorted_pids.sort();
+        for pid in sorted_pids {
+            let p = &self.world.planets[pid];
+            total_population += p.population;
+            total_treasuries += from_money(p.treasury);
+            total_bank_reserves += from_money(p.bank.reserves);
+            let mut dq = 0u64;
+            let mut bq = 0u64;
+            for (it, &q) in &p.last_demands {
+                let q64 = q as u64;
+                let got = (p.last_bought.get(it).copied().unwrap_or(0) as u64).min(q64);
+                dq += q64;
+                bq += got;
+            }
+            total_city_demand_qty += dq;
+            total_city_bought_qty += bq;
+            let fpct = if dq > 0 { (bq as f64 / dq as f64) * 100.0 } else { 0.0 };
+            planet_fulfillment.push(serde_json::json!({
+                "planet_id": p.id,
+                "name": p.name,
+                "wealth_tier": p.wealth_tier,
+                "population": p.population,
+                "treasury": from_money(p.treasury),
+                "waste_backlog": p.waste_backlog,
+                "demand_qty": dq,
+                "bought_qty": bq,
+                "fulfillment_pct": fpct,
+            }));
+        }
+        let demand_fulfillment_pct = if total_city_demand_qty > 0 {
+            (total_city_bought_qty as f64 / total_city_demand_qty as f64) * 100.0
+        } else {
+            0.0
+        };
+        let total_bid_orders: usize = self.world.stations.values().map(|s| s.bids.values().map(|v| v.len()).sum::<usize>()).sum();
+        let total_ask_orders: usize = self.world.stations.values().map(|s| s.asks.values().map(|v| v.len()).sum::<usize>()).sum();
 
         // Player sandbox summary
         let mut active_scripts = 0usize;
@@ -1826,11 +1961,49 @@ impl GameEngine {
                 "total_buildings": total_buildings,
                 "active_buildings": active_buildings,
                 "idle_buildings": idle_buildings,
+                "running_buildings": running_buildings,
+                "stalled_buildings": stalled_buildings,
+                "paused_buildings": paused_buildings,
+                "operating_rate_pct": operating_rate_pct,
+                "stall_rate_pct": stall_rate_pct,
+                "buildings_by_type": buildings_by_type_json,
                 "missing_inputs_top": missing_inputs_top,
                 "profession_npc_counts": prof_npc_counts,
                 "total_developable_plots": total_developable_plots,
+                "owned_plots": owned_plots,
                 "total_unclaimed_plots": total_unclaimed_plots,
                 "total_listed_plots": total_listed_plots,
+            },
+            "global_metrics": {
+                "operating_rate_pct": operating_rate_pct,
+                "stall_rate_pct": stall_rate_pct,
+                "running_buildings": running_buildings,
+                "stalled_buildings": stalled_buildings,
+                "paused_buildings": paused_buildings,
+                "total_buildings": total_buildings,
+                "buildings_by_type": buildings_by_type_json,
+                "demand_fulfillment_pct": demand_fulfillment_pct,
+                "total_city_demand_qty": total_city_demand_qty,
+                "total_city_bought_qty": total_city_bought_qty,
+                "total_population": total_population,
+                "planet_fulfillment": planet_fulfillment,
+                "total_ships": total_ships,
+                "busy_ships": busy_ships,
+                "ship_utilization_pct": ship_utilization_pct,
+                "ships_by_size": {
+                    "small": ships_small,
+                    "medium": ships_medium,
+                    "large": ships_large,
+                },
+                "in_flight_count": self.world.in_flight.len(),
+                "total_bid_orders": total_bid_orders,
+                "total_ask_orders": total_ask_orders,
+                "total_open_orders": total_bid_orders + total_ask_orders,
+                "total_cash": total_cash,
+                "total_savings": total_savings,
+                "total_debt": total_debt,
+                "total_treasuries": total_treasuries,
+                "total_bank_reserves": total_bank_reserves,
             },
             "economy_history": self.telemetry.economy_history,
             "accounts": accounts,

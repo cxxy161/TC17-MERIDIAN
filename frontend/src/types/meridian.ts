@@ -138,8 +138,6 @@ export interface LeaderboardRow {
   net_liquid: number;
   plots_count: number;
   buildings_count: number;
-  ships_count: number;
-  ships_by_size?: ShipCountsView;
   open_orders_count: number;
 }
 
@@ -172,8 +170,6 @@ export interface PublicCompanyDetail {
   net_liquid: number;
   plots_count: number;
   buildings_count: number;
-  ships_count: number;
-  ships_by_size: ShipCountsView;
   building_counts: Record<string, number>;
   plots: PublicCompanyPlot[];
   open_orders_count: number;

@@ -43,19 +43,14 @@ export const CompanyPanel: React.FC<PaneProps> = ({ params, setParams, openTemp 
 
   const companyOptions = useMemo<PickerOption[]>(
     () =>
-      leaderboard.map((c, idx) => {
-        const sbs = c.ships_by_size
-          ? ` (小${c.ships_by_size.small}/中${c.ships_by_size.medium}/大${c.ships_by_size.large})`
-          : '';
-        return {
-          id: c.id,
-          label: c.name,
-          sub: `#${idx + 1} · ${world.planetName(c.home_planet_id)} · 净流动 ${c.net_liquid.toLocaleString(undefined, { maximumFractionDigits: 1 })} · 地块 ${c.plots_count ?? 0} · 飞船 ${c.ships_count ?? 0}${sbs} · 挂单 ${c.open_orders_count ?? 0}`,
-          keywords: `${c.id} ${c.name} ${c.home_planet_id} ${world.planetName(c.home_planet_id)} ${c.is_player ? '玩家 player' : 'npc'}`,
-          badge: c.is_player ? '玩家' : 'NPC',
-          facets: { kind: c.is_player ? 'player' : 'npc' },
-        };
-      }),
+      leaderboard.map((c, idx) => ({
+        id: c.id,
+        label: c.name,
+        sub: `#${idx + 1} · ${world.planetName(c.home_planet_id)} · 净流动 ${c.net_liquid.toLocaleString(undefined, { maximumFractionDigits: 1 })} · 地块 ${c.plots_count ?? 0} · 挂单 ${c.open_orders_count ?? 0}`,
+        keywords: `${c.id} ${c.name} ${c.home_planet_id} ${world.planetName(c.home_planet_id)} ${c.is_player ? '玩家 player' : 'npc'}`,
+        badge: c.is_player ? '玩家' : 'NPC',
+        facets: { kind: c.is_player ? 'player' : 'npc' },
+      })),
     [leaderboard, world],
   );
 
@@ -161,28 +156,7 @@ export const CompanyPanel: React.FC<PaneProps> = ({ params, setParams, openTemp 
                 <span className="text-slate-500 mx-1.5">·</span>
                 建筑 <b className="text-sky-300">{detail.buildings_count}</b>
                 <span className="text-slate-500 mx-1.5">·</span>
-                飞船 <b className="text-sky-300">{detail.ships_count}</b>
-                <span className="text-slate-500 mx-1.5">·</span>
                 挂单 <b className="text-amber-300">{detail.open_orders_count}</b>
-              </div>
-            </div>
-
-            <div className="flex">
-              <div className="w-[28%] min-w-[92px] bg-[#244465]/55 px-2.5 py-1 text-slate-300 border-r border-slate-800 shrink-0">
-                舰队构成
-              </div>
-              <div className="flex-1 min-w-0 px-2.5 py-1 text-right mono text-slate-300 truncate">
-                {detail.ships_count > 0 ? (
-                  <>
-                    小型 <b className="text-slate-100">{detail.ships_by_size.small}</b>
-                    <span className="text-slate-500 mx-1.5">·</span>
-                    中型 <b className="text-slate-100">{detail.ships_by_size.medium}</b>
-                    <span className="text-slate-500 mx-1.5">·</span>
-                    大型 <b className="text-slate-100">{detail.ships_by_size.large}</b>
-                  </>
-                ) : (
-                  <span className="text-slate-500">暂无登记飞船</span>
-                )}
               </div>
             </div>
           </div>
