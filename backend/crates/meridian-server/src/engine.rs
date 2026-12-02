@@ -1465,9 +1465,8 @@ impl GameEngine {
         let add = meridian_core::types::to_money(amount);
         comp.cash = comp.cash.saturating_add(add);
         let new_cash = from_money(comp.cash);
-        self.push_sys_log(
-            "info",
-            format!("[ADMIN] 向公司 {company_id} 发放现金 +{amount:.2} Cr（当前 {new_cash:.2} Cr）"),
+        tracing::info!(
+            "[ADMIN] 向公司 {company_id} 发放现金 +{amount:.2} Cr（当前 {new_cash:.2} Cr）"
         );
         Ok(new_cash)
     }

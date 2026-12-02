@@ -1381,11 +1381,16 @@ pub fn decide_npc_intents_with_memory(
             && cash_f > 90.0 * cpi
         {
             let is_power_gen = catalog
-                .buildings
+                .recipes_by_building
                 .get(&bld.building_type)
-                .is_some_and(|bd| bd.tags.iter().any(|t| t == "power"))
-                || bld.building_type == "power_t2"
-                || bld.building_type == "power_water_station";
+                .is_some_and(|rids| {
+                    rids.iter().any(|rid| {
+                        catalog
+                            .recipes
+                            .get(rid)
+                            .is_some_and(|r| r.enabled && r.outputs.iter().any(|o| o.item == "power"))
+                    })
+                });
             let keep_critical = (is_power_gen
                 && building_counts_by_type.get(bld.building_type.as_str()).copied().unwrap_or(0) <= 1)
                 || (company_fuel < 12 && is_power_gen);

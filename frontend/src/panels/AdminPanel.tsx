@@ -302,9 +302,9 @@ export const AdminPanel: React.FC<PaneProps> = () => {
     }
   };
 
-  const handleSimControl = async (action: 'pause' | 'resume' | 'step' | 'set_speed' | 'reset') => {
+  const handleSimControl = async (action: 'pause' | 'resume' | 'step' | 'speed' | 'reset') => {
     try {
-      const tickMs = action === 'set_speed' ? Number(tickMsInput) : undefined;
+      const tickMs = action === 'speed' ? Number(tickMsInput) : undefined;
       await api.simControl(action, tickMs);
       setConfirmReset(false);
       setActionMsg(`仿真控制已执行：${action}`);
@@ -833,7 +833,7 @@ export const AdminPanel: React.FC<PaneProps> = () => {
                               </button>
                             </>
                           )}
-                          {u.id !== user.id && (
+                          {u.email !== user.email && (
                             <>
                               <button
                                 onClick={async () => {
@@ -905,7 +905,7 @@ export const AdminPanel: React.FC<PaneProps> = () => {
                   className="w-20 bg-[#13171f] border border-slate-700 rounded-sm px-2 py-0.5 mono text-[10px]"
                 />
                 <button
-                  onClick={() => void handleSimControl('set_speed')}
+                  onClick={() => void handleSimControl('speed')}
                   className="pill-btn text-[10px]"
                 >
                   应用速度
