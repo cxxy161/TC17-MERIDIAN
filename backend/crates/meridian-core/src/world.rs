@@ -117,6 +117,8 @@ pub struct World {
     next_ship_id: ShipId,
     next_listing_id: ListingId,
     rng_state: u64,
+    #[serde(skip)]
+    cached_station_systems: std::sync::OnceLock<Arc<HashMap<StationId, (String, Option<PlanetId>)>>>,
 }
 
 impl World {
@@ -248,6 +250,7 @@ impl World {
             next_ship_id: 1,
             next_listing_id: 1,
             rng_state: 0x9E37_79B9_7F4A_7C15,
+            cached_station_systems: std::sync::OnceLock::new(),
         }
     }
 
@@ -544,6 +547,7 @@ impl World {
             next_ship_id: 1,
             next_listing_id: 1,
             rng_state,
+            cached_station_systems: std::sync::OnceLock::new(),
         }
     }
 
@@ -1610,19 +1614,20 @@ impl World {
 
         let bids: Vec<BuildingId> = self.buildings.keys().cloned().collect();
         for bid in bids {
-            let b = self.buildings.get(&bid).unwrap().clone();
-            let Some(recipe) = self.catalog.recipes.get(&b.recipe_id).cloned() else {
+            let mut updated = self.buildings.get(&bid).unwrap().clone();
+            let Some(recipe) = self.catalog.recipes.get(&updated.recipe_id).cloned() else {
                 continue;
             };
-            let Some(bdef) = self.catalog.buildings.get(&b.building_type).cloned() else {
+            let Some(bdef) = self.catalog.buildings.get(&updated.building_type) else {
                 continue;
             };
+            let bdef_tier = bdef.tier;
+            let bdef_standby_power = bdef.standby_power;
 
-            let mut updated = b.clone();
             if updated.active_batch {
                 let mut advance_progress = true;
-                if bdef.tier >= 3 {
-                    let wear = 0.35 * ((bdef.tier.saturating_sub(2)) as f64);
+                if bdef_tier >= 3 {
+                    let wear = 0.35 * ((bdef_tier.saturating_sub(2)) as f64);
                     updated.durability = (updated.durability - wear).max(0.0);
                     if updated.durability <= 0.0 {
                         let roll = (self.tick ^ (bid as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)) % 100;
@@ -1726,11 +1731,11 @@ impl World {
                         updated.idle_ticks = 0;
                     } else {
                         updated.idle_ticks = updated.idle_ticks.saturating_add(1);
-                        Self::consume_light_standby(&mut updated, &bdef, &recipe, &mut self.companies);
+                        Self::consume_light_standby(&mut updated, bdef_standby_power, &recipe, &mut self.companies);
                     }
                 } else {
                     updated.idle_ticks = updated.idle_ticks.saturating_add(1);
-                    Self::consume_light_standby(&mut updated, &bdef, &recipe, &mut self.companies);
+                    Self::consume_light_standby(&mut updated, bdef_standby_power, &recipe, &mut self.companies);
                 }
             } else {
                 updated.idle_ticks = 0;
@@ -1742,11 +1747,11 @@ impl World {
 
     fn consume_light_standby(
         b: &mut BuildingInstance,
-        bdef: &crate::schema::BuildingDef,
+        standby_power: u32,
         recipe: &crate::schema::RecipeDef,
         companies: &mut HashMap<CompanyId, Company>,
     ) {
-        if bdef.standby_power == 0 {
+        if standby_power == 0 {
             return;
         }
         b.standby_ticks += 1;
@@ -1754,7 +1759,7 @@ impl World {
             b.standby_ticks = 0;
             if let Some(comp) = companies.get_mut(&b.owner_id) {
                 let have = comp.ground_qty(&b.planet_id, "power");
-                let take = have.min(bdef.standby_power);
+                let take = have.min(standby_power);
                 if take > 0 {
                     comp.add_ground_qty(&b.planet_id, "power", -(take as i64));
                 }
@@ -4037,21 +4042,24 @@ impl World {
                 .then_with(|| a.id.cmp(&b.id))
         });
 
-        let mut station_systems: HashMap<StationId, (String, Option<PlanetId>)> =
-            HashMap::with_capacity(self.stations.len());
-        for p in self.planets.values() {
-            station_systems.insert(p.station_id.clone(), (p.system_id.clone(), Some(p.id.clone())));
-        }
-        for sys in &systems_view {
-            station_systems
-                .entry(sys.1.hub_station_id.clone())
-                .or_insert_with(|| (sys.0.clone(), None));
-        }
-        for sid in self.stations.keys() {
-            station_systems
-                .entry(sid.clone())
-                .or_insert_with(|| ("S1".to_string(), None));
-        }
+        let station_systems = self
+            .cached_station_systems
+            .get_or_init(|| {
+                let mut m: HashMap<StationId, (String, Option<PlanetId>)> =
+                    HashMap::with_capacity(self.stations.len());
+                for p in self.planets.values() {
+                    m.insert(p.station_id.clone(), (p.system_id.clone(), Some(p.id.clone())));
+                }
+                for sys in &systems_view {
+                    m.entry(sys.1.hub_station_id.clone())
+                        .or_insert_with(|| (sys.0.clone(), None));
+                }
+                for sid in self.stations.keys() {
+                    m.entry(sid.clone()).or_insert_with(|| ("S1".to_string(), None));
+                }
+                Arc::new(m)
+            })
+            .clone();
 
         let mut npc_plot_counts: HashMap<&str, u32> = HashMap::new();
         for pl in self.plots.values() {
@@ -4197,7 +4205,7 @@ impl World {
             all_orders: Arc::new(all_orders),
             open_orders_by_owner,
             systems: Arc::new(systems_view),
-            station_systems: Arc::new(station_systems),
+            station_systems,
             planet_templates,
             public_tiles_by_planet: Arc::new(public_tiles_by_planet),
             public_companies: Arc::new(public_companies),
@@ -4442,7 +4450,11 @@ impl World {
                 };
                 let recipe_opt = self.catalog.recipes.get(&b.recipe_id);
                 let cycle_ticks = recipe_opt.map(|r| r.cycle_ticks).unwrap_or(1);
-                let stall_reason = self.building_stall_reason(comp, b);
+                let stall_reason = if comp.is_player {
+                    self.building_stall_reason(comp, b)
+                } else {
+                    None
+                };
                 let tier = self
                     .catalog
                     .buildings

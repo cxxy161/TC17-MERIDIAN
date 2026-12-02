@@ -81,11 +81,14 @@ async fn main() {
                     if !eng.paused {
                         if eng.tick_ms == 0 {
                             let slice_start = std::time::Instant::now();
+                            let was_headless = eng.headless_fast;
+                            let max_steps = if was_headless { 127 } else { 31 };
+                            let max_slice = Duration::from_millis(if was_headless { 32 } else { 16 });
                             let mut steps = 0u32;
                             loop {
-                                let has_ws = eng.events_tx.receiver_count() > 0;
-                                let last_in_slice = steps >= 31
-                                    || slice_start.elapsed() >= Duration::from_millis(16);
+                                let has_ws = !was_headless && eng.events_tx.receiver_count() > 0;
+                                let last_in_slice = steps >= max_steps
+                                    || slice_start.elapsed() >= max_slice;
                                 match eng.step_once_opt(has_ws && last_in_slice) {
                                     Ok(_) => {}
                                     Err(e) => {
@@ -94,7 +97,11 @@ async fn main() {
                                     }
                                 }
                                 steps += 1;
-                                if last_in_slice || eng.paused || eng.tick_ms != 0 {
+                                if last_in_slice
+                                    || eng.paused
+                                    || eng.tick_ms != 0
+                                    || eng.headless_fast != was_headless
+                                {
                                     break;
                                 }
                             }

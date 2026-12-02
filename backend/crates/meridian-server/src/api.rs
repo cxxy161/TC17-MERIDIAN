@@ -1136,6 +1136,7 @@ async fn post_intent_handler(
 struct SimControlReq {
     action: String,
     tick_ms: Option<u64>,
+    headless: Option<bool>,
 }
 
 async fn sim_control_handler(
@@ -1147,6 +1148,7 @@ async fn sim_control_handler(
     match req.action.as_str() {
         "pause" => {
             eng.paused = true;
+            let _ = eng.flush_persistence();
             Ok(Json(serde_json::json!({ "ok": true, "paused": true })))
         }
         "resume" => {
@@ -1155,8 +1157,17 @@ async fn sim_control_handler(
         }
         "speed" => {
             let ms = req.tick_ms.unwrap_or(1000).clamp(0, 60_000);
+            let new_headless = req.headless.unwrap_or(false) && ms == 0;
+            if eng.headless_fast && !new_headless {
+                let _ = eng.flush_persistence();
+            }
             eng.tick_ms = ms;
-            Ok(Json(serde_json::json!({ "ok": true, "tick_ms": ms })))
+            eng.headless_fast = new_headless;
+            Ok(Json(serde_json::json!({
+                "ok": true,
+                "tick_ms": ms,
+                "headless_fast": new_headless
+            })))
         }
         "step" => {
             let bcast = eng
@@ -1915,6 +1926,7 @@ async fn onboarding_options_handler(
         "starter_cash": meridian_core::World::PLAYER_STARTER_CASH,
         "tick": eng.world.tick,
         "tick_ms": eng.tick_ms,
+        "headless_fast": eng.headless_fast,
         "ticks_per_day": eng.world.catalog.pack.meta.ticks_per_day,
         "system": primary_sys,
         "professions": professions,

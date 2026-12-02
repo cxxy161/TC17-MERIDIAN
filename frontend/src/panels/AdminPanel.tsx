@@ -130,6 +130,7 @@ interface AdminOverviewData {
   cpi: number;
   paused: boolean;
   tick_ms: number;
+  headless_fast?: boolean;
   conservation_error: number;
   runtime?: {
     uptime_secs?: number;
@@ -336,7 +337,14 @@ export const AdminPanel: React.FC<PaneProps> = () => {
           <span className="font-semibold text-slate-100">管理后台</span>
           {data && (
             <span className="mono text-[10px] text-slate-400">
-              Tick #{data.tick} · CPI {data.cpi.toFixed(3)} · {data.paused ? '已暂停' : `${data.tick_ms}ms/t`}
+              Tick #{data.tick} · CPI {data.cpi.toFixed(3)} ·{' '}
+              {data.paused
+                ? '已暂停'
+                : data.headless_fast
+                  ? '去前端最快'
+                  : data.tick_ms === 0
+                    ? '最快 (0ms)'
+                    : `${data.tick_ms}ms/t`}
             </span>
           )}
           <div className="flex items-center gap-1 ml-1">
@@ -1016,27 +1024,52 @@ export const AdminPanel: React.FC<PaneProps> = () => {
                 </button>
                 <button
                   onClick={() => {
-                    setTickMsInput('0');
-                    void api.simControl('speed', 0).then(() => {
-                      setActionMsg('已切换为最快模式 (0ms)');
+                    setTickMsInput('1000');
+                    void api.simControl('speed', 1000, false).then(() => {
+                      setActionMsg('已切换为 正常 (1秒/回合)');
                       void load(true);
                     });
                   }}
-                  className="pill-btn text-[10px] text-sky-300 border-sky-500/40"
+                  className={`pill-btn text-[10px] ${
+                    !data?.headless_fast && data?.tick_ms === 1000
+                      ? 'text-emerald-200 border-emerald-400 bg-emerald-500/20'
+                      : 'text-emerald-300 border-emerald-500/40'
+                  }`}
+                >
+                  正常 (1秒)
+                </button>
+                <button
+                  onClick={() => {
+                    setTickMsInput('0');
+                    void api.simControl('speed', 0, false).then(() => {
+                      setActionMsg('已切换为 最快模式 (0ms)');
+                      void load(true);
+                    });
+                  }}
+                  className={`pill-btn text-[10px] ${
+                    !data?.headless_fast && data?.tick_ms === 0
+                      ? 'text-sky-200 border-sky-400 bg-sky-500/20'
+                      : 'text-sky-300 border-sky-500/40'
+                  }`}
                 >
                   最快 (0ms)
                 </button>
                 <button
                   onClick={() => {
-                    setTickMsInput('1000');
-                    void api.simControl('speed', 1000).then(() => {
-                      setActionMsg('已切换为 1 秒/回合 (1000ms)');
+                    setTickMsInput('0');
+                    void api.simControl('speed', 0, true).then(() => {
+                      setActionMsg('已切换为 去前端最快 (跳过WS广播与流水落盘，每1000t存档)');
                       void load(true);
                     });
                   }}
-                  className="pill-btn text-[10px] text-emerald-300 border-emerald-500/40"
+                  className={`pill-btn text-[10px] ${
+                    data?.headless_fast
+                      ? 'text-amber-200 border-amber-400 bg-amber-500/20'
+                      : 'text-amber-300 border-amber-500/40'
+                  }`}
+                  title="跳过全部前端WS广播、跳过交易流水落盘（每1000t存世界快照），用于高速经济压测"
                 >
-                  1秒 (1000ms)
+                  去前端最快
                 </button>
               </div>
               <div className="ml-auto">

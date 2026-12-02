@@ -451,11 +451,15 @@ export const api = {
     });
   },
 
-  simControl(action: 'pause' | 'resume' | 'step' | 'speed' | 'reset', tickMs?: number): Promise<unknown> {
+  simControl(
+    action: 'pause' | 'resume' | 'step' | 'speed' | 'reset',
+    tickMs?: number,
+    headless?: boolean,
+  ): Promise<unknown> {
     return jsonFetch('/api/sim/control', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action, tick_ms: tickMs }),
+      body: JSON.stringify({ action, tick_ms: tickMs, headless }),
     });
   },
 

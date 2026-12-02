@@ -1869,6 +1869,7 @@ pub fn decide_npc_intents_with_memory(
     };
 
     let mut desired_orders: Vec<(String, String, OrderSide, u32, f64, f64)> = Vec::new();
+    let mut key_buf = String::with_capacity(32);
 
     for sid in &watched_stations {
         let Some(station_quotes) = snap.quotes.get(sid) else {
@@ -2006,12 +2007,15 @@ pub fn decide_npc_intents_with_memory(
             let desperation = cash_desperation.max(stock_glut * 0.75);
 
             // Update missed-order belief once an old open order has sat past `MISSED_REVIEW_AGE`
-            let key = belief_key(sid, item_id);
+            key_buf.clear();
+            key_buf.push_str(sid);
+            key_buf.push('|');
+            key_buf.push_str(item_id);
             let open_list = own_orders_by_key.get(&(sid.clone(), (*item_id).clone()));
             if let Some(olist) = open_list {
                 if let Some(o) = olist.first() {
                     let age = snap.tick.saturating_sub(o.created_tick);
-                    let last_cd = mem.order_cooldown_tick.get(&key).copied().unwrap_or(0);
+                    let last_cd = mem.order_cooldown_tick.get(key_buf.as_str()).copied().unwrap_or(0);
                     if age >= MISSED_REVIEW_AGE && snap.tick.saturating_sub(last_cd) >= MISSED_REVIEW_AGE {
                         mem.on_order_missed(
                             snap.tick,
@@ -2025,11 +2029,13 @@ pub fn decide_npc_intents_with_memory(
                 }
             }
 
-            let belief = mem
-                .beliefs
-                .entry(key)
-                .or_insert_with(|| PriceBelief::new(last_p.min(ref_p * 4.0), snap.tick))
-                .clone();
+            let belief = if let Some(b) = mem.beliefs.get(key_buf.as_str()) {
+                b.clone()
+            } else {
+                let b = PriceBelief::new(last_p.min(ref_p * 4.0), snap.tick);
+                mem.beliefs.insert(key_buf.clone(), b.clone());
+                b
+            };
 
             let need_target = needed_items.get(*item_id).copied().unwrap_or(0);
             let urgent_rep_here = if Some((*item_id).as_str()) == repair_item {
@@ -2242,10 +2248,13 @@ pub fn decide_npc_intents_with_memory(
             break;
         }
         let target_price = to_money(target_price_f);
-        let key = belief_key(&sid, &item_id);
+        key_buf.clear();
+        key_buf.push_str(&sid);
+        key_buf.push('|');
+        key_buf.push_str(&item_id);
         let existing = own_orders_by_key.get(&(sid.clone(), item_id.clone()));
         let mut skip_create = false;
-        let last_cd = mem.order_cooldown_tick.get(&key).copied().unwrap_or(0);
+        let last_cd = mem.order_cooldown_tick.get(key_buf.as_str()).copied().unwrap_or(0);
         let cooldown_ok = snap.tick.saturating_sub(last_cd) >= ORDER_COOLDOWN_TICKS;
 
         if let Some(olist) = existing {
@@ -2264,7 +2273,7 @@ pub fn decide_npc_intents_with_memory(
                             intents.push(Intent::CancelOrder { order_id: o.order_id });
                             cancelled_order_ids.insert(o.order_id);
                             active_orders_left += 1;
-                            mem.order_cooldown_tick.insert(key.clone(), snap.tick);
+                            mem.order_cooldown_tick.insert(key_buf.clone(), snap.tick);
                         } else {
                             skip_create = true;
                         }
@@ -2313,7 +2322,7 @@ pub fn decide_npc_intents_with_memory(
                 qty: exec_qty,
                 price: target_price,
             });
-            mem.order_cooldown_tick.insert(key, snap.tick);
+            mem.order_cooldown_tick.insert(key_buf.clone(), snap.tick);
             active_orders_left -= 1;
         }
     }

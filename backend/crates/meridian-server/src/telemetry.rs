@@ -146,6 +146,23 @@ impl TelemetryTracker {
         }
     }
 
+    pub fn record_tick_light(&mut self) {
+        let now = Instant::now();
+        self.recent_tick_times.push_back(now);
+        while self.recent_tick_times.len() > 64 {
+            self.recent_tick_times.pop_front();
+        }
+        while self.recent_tick_times.len() > 2 {
+            if let Some(front) = self.recent_tick_times.front() {
+                if now.duration_since(*front).as_secs_f64() > 15.0 {
+                    self.recent_tick_times.pop_front();
+                    continue;
+                }
+            }
+            break;
+        }
+    }
+
     pub fn record_tick(
         &mut self,
         phases: TickPhases,

@@ -113,6 +113,7 @@ pub struct StateResponse {
     pub cpi: f64,
     pub paused: bool,
     pub tick_ms: u64,
+    pub headless_fast: bool,
     pub conservation_error: i128,
     pub total_minted: f64,
     pub hub_orbit_radius: f64,
@@ -138,6 +139,7 @@ pub struct TickBroadcast {
     pub cpi: f64,
     pub paused: bool,
     pub tick_ms: u64,
+    pub headless_fast: bool,
     pub fills_count: usize,
     pub bankruptcies: Vec<String>,
     pub rejected_intents: usize,
@@ -167,6 +169,7 @@ pub struct GameEngine {
     pub data_path: PathBuf,
     pub paused: bool,
     pub tick_ms: u64,
+    pub headless_fast: bool,
     init_npcs: usize,
     max_npcs: usize,
     next_npc_seq: u64,
@@ -286,6 +289,7 @@ impl GameEngine {
                 data_path,
                 paused: false,
                 tick_ms,
+                headless_fast: false,
                 init_npcs,
                 max_npcs,
                 next_npc_seq,
@@ -325,6 +329,7 @@ impl GameEngine {
             data_path,
             paused: false,
             tick_ms,
+            headless_fast: false,
             init_npcs,
             max_npcs,
             next_npc_seq: 100,
@@ -715,12 +720,26 @@ impl GameEngine {
         let npc_spawn_ms = npc_t0.elapsed().as_secs_f64() * 1000.0;
 
         let batch_mode = self.tick_ms < 50;
-        let save_interval = if batch_mode { 500 } else { 40 };
+        let headless = self.headless_fast;
+        let save_interval = if headless {
+            1000
+        } else if batch_mode {
+            500
+        } else {
+            40
+        };
         let save_world_now = self.world.tick % save_interval == 0;
         let prune_history_now = self.world.tick % if batch_mode { 100 } else { 25 } == 0;
 
         let persist_t0 = Instant::now();
-        if batch_mode && !save_world_now && self.pending_persist_ticks < 100 {
+        if headless {
+            if save_world_now {
+                self.store.save_world(&self.world)?;
+                self.store
+                    .save_all_npc_memories(&self.runner.npc_memories)?;
+                self.world_dirty = false;
+            }
+        } else if batch_mode && !save_world_now && self.pending_persist_ticks < 100 {
             self.pending_fills.extend(report.fills.iter().cloned());
             self.pending_bankruptcies
                 .extend(report.bankruptcies.iter().cloned());
@@ -769,7 +788,7 @@ impl GameEngine {
         let persist_ms = persist_t0.elapsed().as_secs_f64() * 1000.0;
 
         let bcast_t0 = Instant::now();
-        let bcast = if build_bcast {
+        let bcast = if build_bcast && !headless {
             Some(self.build_broadcast(&report))
         } else {
             None
@@ -777,74 +796,78 @@ impl GameEngine {
         let broadcast_ms = bcast_t0.elapsed().as_secs_f64() * 1000.0;
         let total_ms = step_t0.elapsed().as_secs_f64() * 1000.0;
 
-        let mut player_net = 0.0;
-        let mut npc_net = 0.0;
-        for c in self.world.companies.values() {
-            let nl = from_money(c.cash + c.savings - c.debt);
-            if c.is_player {
-                player_net += nl;
-            } else {
-                npc_net += nl;
+        if headless && self.world.tick % 64 != 0 && !save_world_now {
+            self.telemetry.record_tick_light();
+        } else {
+            let mut player_net = 0.0;
+            let mut npc_net = 0.0;
+            for c in self.world.companies.values() {
+                let nl = from_money(c.cash + c.savings - c.debt);
+                if c.is_player {
+                    player_net += nl;
+                } else {
+                    npc_net += nl;
+                }
             }
+            let open_orders_count: usize = self
+                .world
+                .stations
+                .values()
+                .map(|st| {
+                    st.bids.values().map(|v| v.len()).sum::<usize>()
+                        + st.asks.values().map(|v| v.len()).sum::<usize>()
+                })
+                .sum();
+            let idle_buildings = self
+                .world
+                .buildings
+                .values()
+                .filter(|b| b.active && b.idle_ticks > 0)
+                .count();
+            let fills_qty: u32 = report.fills.iter().map(|f| f.qty).sum();
+            let mut timeouts = 0u64;
+            let mut ooms = 0u64;
+            for out in self.runner.last_player_outputs.values() {
+                if out.timed_out {
+                    timeouts += 1;
+                }
+                if out.oom {
+                    ooms += 1;
+                }
+            }
+            let phases = TickPhases {
+                snapshot_ms: self.runner.last_timing.snapshot_ms,
+                npc_ms: self.runner.last_timing.npc_ms,
+                players_ms: self.runner.last_timing.players_ms,
+                actors_ms: self.runner.last_timing.actors_ms,
+                world_tick_ms: self.runner.last_timing.world_tick_ms,
+                npc_spawn_ms,
+                persist_ms,
+                broadcast_ms,
+                total_ms,
+            };
+            let econ = EconomySample {
+                tick: self.world.tick,
+                cpi: self.world.cpi,
+                total_minted: from_money_i128(self.world.ledger.expected_circulation()),
+                player_net_liquid: player_net,
+                npc_net_liquid: npc_net,
+                fills_count: report.fills.len(),
+                fills_qty,
+                open_orders_count,
+                idle_buildings,
+                step_total_ms: total_ms,
+            };
+            self.telemetry.record_tick(
+                phases,
+                save_world_now,
+                self.world.tick,
+                timeouts,
+                ooms,
+                report.rejected_intents,
+                econ,
+            );
         }
-        let open_orders_count: usize = self
-            .world
-            .stations
-            .values()
-            .map(|st| {
-                st.bids.values().map(|v| v.len()).sum::<usize>()
-                    + st.asks.values().map(|v| v.len()).sum::<usize>()
-            })
-            .sum();
-        let idle_buildings = self
-            .world
-            .buildings
-            .values()
-            .filter(|b| b.active && b.idle_ticks > 0)
-            .count();
-        let fills_qty: u32 = report.fills.iter().map(|f| f.qty).sum();
-        let mut timeouts = 0u64;
-        let mut ooms = 0u64;
-        for out in self.runner.last_player_outputs.values() {
-            if out.timed_out {
-                timeouts += 1;
-            }
-            if out.oom {
-                ooms += 1;
-            }
-        }
-        let phases = TickPhases {
-            snapshot_ms: self.runner.last_timing.snapshot_ms,
-            npc_ms: self.runner.last_timing.npc_ms,
-            players_ms: self.runner.last_timing.players_ms,
-            actors_ms: self.runner.last_timing.actors_ms,
-            world_tick_ms: self.runner.last_timing.world_tick_ms,
-            npc_spawn_ms,
-            persist_ms,
-            broadcast_ms,
-            total_ms,
-        };
-        let econ = EconomySample {
-            tick: self.world.tick,
-            cpi: self.world.cpi,
-            total_minted: from_money_i128(self.world.ledger.expected_circulation()),
-            player_net_liquid: player_net,
-            npc_net_liquid: npc_net,
-            fills_count: report.fills.len(),
-            fills_qty,
-            open_orders_count,
-            idle_buildings,
-            step_total_ms: total_ms,
-        };
-        self.telemetry.record_tick(
-            phases,
-            save_world_now,
-            self.world.tick,
-            timeouts,
-            ooms,
-            report.rejected_intents,
-            econ,
-        );
 
         if let Some(ref b) = bcast {
             let _ = self.events_tx.send(b.clone());
@@ -2081,6 +2104,7 @@ impl GameEngine {
             "cpi": self.world.cpi,
             "paused": self.paused,
             "tick_ms": self.tick_ms,
+            "headless_fast": self.headless_fast,
             "conservation_error": self.world.conservation_error(),
             "total_minted": from_money_i128(self.world.ledger.expected_circulation()),
             "ledger": {
@@ -2225,6 +2249,7 @@ impl GameEngine {
             cpi: self.world.cpi,
             paused: self.paused,
             tick_ms: self.tick_ms,
+            headless_fast: self.headless_fast,
             conservation_error: self.world.conservation_error(),
             total_minted: from_money_i128(self.world.ledger.expected_circulation()),
             hub_orbit_radius: self.world.hub_orbit_radius,
@@ -2276,6 +2301,7 @@ impl GameEngine {
             cpi: report.cpi,
             paused: self.paused,
             tick_ms: self.tick_ms,
+            headless_fast: self.headless_fast,
             fills_count: report.fills.len(),
             bankruptcies: report.bankruptcies.clone(),
             rejected_intents: report.rejected_intents,
