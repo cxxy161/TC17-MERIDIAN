@@ -2414,15 +2414,6 @@ pub fn decide_npc_intents_with_memory(
                     };
 
                     match (best_immediate, best_planned) {
-                        (Some((imm_bt, imm_s)), Some((plan_bt, plan_s)))
-                            if plan_bt != imm_bt && plan_s > imm_s + 0.35 =>
-                        {
-                            mem.planned_build = Some(PlannedBuild {
-                                plot_id: target_plot.id,
-                                building_type: plan_bt,
-                                started_tick: snap.tick,
-                            });
-                        }
                         (Some((imm_bt, _)), _) => {
                             intents.push(Intent::BuildFacility {
                                 plot_id: target_plot.id,

@@ -730,8 +730,9 @@ impl World {
             fuel: ShipSize::Small.fuel_capacity(),
             cargo: HashMap::new(),
         });
-        comp.add_ground_qty(home_planet_id, "power", 60);
-        comp.add_ground_qty(home_planet_id, "fuel", 30);
+        let supply_mult = if is_player { 1 } else { 10 };
+        comp.add_ground_qty(home_planet_id, "power", 60 * supply_mult);
+        comp.add_ground_qty(home_planet_id, "fuel", 30 * supply_mult);
 
         for btype in &prof.starter_buildings {
             if plot.used_slots() >= plot.capacity {
