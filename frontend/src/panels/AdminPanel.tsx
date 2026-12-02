@@ -46,6 +46,15 @@ interface AdminCompanyRow {
   net_liquid: number;
   distress_ticks: number;
   plots_count: number;
+  plots?: Array<{
+    id: number;
+    planet_id: string;
+    slot_id: number;
+    terrain_name: string;
+    used_slots: number;
+    capacity: number;
+    buildings_count: number;
+  }>;
   open_orders_count: number;
   open_orders?: AdminOpenOrder[];
   buildings?: Array<{
@@ -249,9 +258,14 @@ export const AdminPanel: React.FC<PaneProps> = () => {
 
   useEffect(() => {
     if (user?.role !== 'admin' || !autoRefresh) return;
+    let busy = false;
     const timer = window.setInterval(() => {
-      void load(true);
-    }, 2000);
+      if (busy) return;
+      busy = true;
+      void load(true).finally(() => {
+        busy = false;
+      });
+    }, 1000);
     return () => window.clearInterval(timer);
   }, [user?.role, autoRefresh, load]);
 
@@ -355,7 +369,7 @@ export const AdminPanel: React.FC<PaneProps> = () => {
               onChange={(e) => setAutoRefresh(e.target.checked)}
               className="accent-sky-400"
             />
-            自动刷新(2s)
+            自动刷新(1s)
           </label>
           <button
             onClick={() => void load(false)}
@@ -685,6 +699,96 @@ export const AdminPanel: React.FC<PaneProps> = () => {
                     </table>
                   </div>
                 </div>
+
+                {/* Plots */}
+                <div className="p-2.5 rounded border border-slate-800 bg-[#1a2029]">
+                  <div className="font-medium text-slate-200 mb-1.5">
+                    名下地块（{selectedCompany.plots?.length ?? selectedCompany.plots_count}）
+                  </div>
+                  {(selectedCompany.plots?.length ?? 0) === 0 ? (
+                    <div className="text-[10px] text-slate-500">暂无地块</div>
+                  ) : (
+                    <div className="overflow-x-auto max-h-40 overflow-y-auto">
+                      <table className="w-full text-left border-collapse mono text-[10px]">
+                        <thead>
+                          <tr className="border-b border-slate-800 text-slate-400">
+                            <th className="py-1 pr-2">地块 ID</th>
+                            <th className="py-1 pr-2">行星</th>
+                            <th className="py-1 pr-2">槽位</th>
+                            <th className="py-1 pr-2">地形</th>
+                            <th className="py-1 pr-2 text-right">占用/容量</th>
+                            <th className="py-1 text-right">建筑数</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {(selectedCompany.plots ?? []).map((pl) => (
+                            <tr key={pl.id} className="border-b border-slate-800/50">
+                              <td className="py-1 pr-2">#{pl.id}</td>
+                              <td className="py-1 pr-2">{pl.planet_id}</td>
+                              <td className="py-1 pr-2">S{pl.slot_id}</td>
+                              <td className="py-1 pr-2">{pl.terrain_name}</td>
+                              <td className="py-1 pr-2 text-right">{pl.used_slots}/{pl.capacity}</td>
+                              <td className="py-1 text-right">{pl.buildings_count}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+
+                {/* Ground & Station Inventories */}
+                <div className="p-2.5 rounded border border-slate-800 bg-[#1a2029]">
+                  <div className="font-medium text-slate-200 mb-1.5">地面与空间站库存</div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-[10px] mono">
+                    <div>
+                      <div className="text-slate-400 mb-1">地面库存</div>
+                      {Object.keys(selectedCompany.ground_inv ?? {}).length === 0 ? (
+                        <div className="text-slate-500">空</div>
+                      ) : (
+                        <div className="space-y-1.5 max-h-48 overflow-y-auto">
+                          {Object.entries(selectedCompany.ground_inv ?? {}).map(([pid, inv]) => (
+                            <div key={pid} className="border border-slate-800/70 rounded p-1.5 bg-[#151a22]">
+                              <div className="text-sky-300 font-semibold mb-0.5">{pid}</div>
+                              <div className="flex flex-wrap gap-x-2.5 gap-y-0.5 text-slate-300">
+                                {Object.entries(inv)
+                                  .sort((a, b) => b[1] - a[1])
+                                  .map(([iid, q]) => (
+                                    <span key={iid}>
+                                      {catalog.itemName(iid)} <span className="text-emerald-300">{fmt(q)}</span>
+                                    </span>
+                                  ))}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                    <div>
+                      <div className="text-slate-400 mb-1">空间站库存</div>
+                      {Object.keys(selectedCompany.station_inv ?? {}).length === 0 ? (
+                        <div className="text-slate-500">空</div>
+                      ) : (
+                        <div className="space-y-1.5 max-h-48 overflow-y-auto">
+                          {Object.entries(selectedCompany.station_inv ?? {}).map(([sid, inv]) => (
+                            <div key={sid} className="border border-slate-800/70 rounded p-1.5 bg-[#151a22]">
+                              <div className="text-amber-300 font-semibold mb-0.5">{sid}</div>
+                              <div className="flex flex-wrap gap-x-2.5 gap-y-0.5 text-slate-300">
+                                {Object.entries(inv)
+                                  .sort((a, b) => b[1] - a[1])
+                                  .map(([iid, q]) => (
+                                    <span key={iid}>
+                                      {catalog.itemName(iid)} <span className="text-emerald-300">{fmt(q)}</span>
+                                    </span>
+                                  ))}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
               </div>
             ) : (
               <div className="p-4 text-slate-500">暂无公司数据</div>
@@ -914,13 +1018,25 @@ export const AdminPanel: React.FC<PaneProps> = () => {
                   onClick={() => {
                     setTickMsInput('0');
                     void api.simControl('speed', 0).then(() => {
-                      setActionMsg('已切换为全速模式 (0ms)');
+                      setActionMsg('已切换为最快模式 (0ms)');
                       void load(true);
                     });
                   }}
                   className="pill-btn text-[10px] text-sky-300 border-sky-500/40"
                 >
-                  全速(0ms)
+                  最快 (0ms)
+                </button>
+                <button
+                  onClick={() => {
+                    setTickMsInput('1000');
+                    void api.simControl('speed', 1000).then(() => {
+                      setActionMsg('已切换为 1 秒/回合 (1000ms)');
+                      void load(true);
+                    });
+                  }}
+                  className="pill-btn text-[10px] text-emerald-300 border-emerald-500/40"
+                >
+                  1秒 (1000ms)
                 </button>
               </div>
               <div className="ml-auto">

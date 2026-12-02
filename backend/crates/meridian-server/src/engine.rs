@@ -675,7 +675,8 @@ impl GameEngine {
         };
         let npc_spawn_ms = npc_t0.elapsed().as_secs_f64() * 1000.0;
 
-        let save_world_now = self.world.tick % 40 == 0;
+        let save_interval = if self.tick_ms < 50 { 200 } else { 40 };
+        let save_world_now = self.world.tick % save_interval == 0;
         let prune_history_now = self.world.tick % 25 == 0;
         let dirty_memories = self.collect_dirty_player_memories();
         let dirty_refs: Vec<(&str, &str, bool)> = dirty_memories
@@ -1663,6 +1664,35 @@ impl GameEngine {
                     None
                 };
 
+                let plots_detail: Vec<serde_json::Value> = c
+                    .plots
+                    .iter()
+                    .filter_map(|pid| self.world.plots.get(pid))
+                    .map(|pl| {
+                        let used: u32 = pl
+                            .building_ids
+                            .iter()
+                            .filter_map(|bid| self.world.buildings.get(bid))
+                            .filter_map(|b| self.world.catalog.buildings.get(&b.building_type))
+                            .map(|bd| bd.slots_used)
+                            .sum::<u32>()
+                            + pl.jobs
+                                .iter()
+                                .filter_map(|j| self.world.catalog.buildings.get(&j.building_type))
+                                .map(|bd| bd.slots_used)
+                                .sum::<u32>();
+                        serde_json::json!({
+                            "id": pl.id,
+                            "planet_id": pl.planet_id,
+                            "slot_id": pl.slot_id,
+                            "terrain_name": pl.terrain_name,
+                            "used_slots": used,
+                            "capacity": pl.capacity,
+                            "buildings_count": pl.building_ids.len(),
+                        })
+                    })
+                    .collect();
+
                 serde_json::json!({
                     "id": c.id,
                     "name": c.name,
@@ -1676,6 +1706,7 @@ impl GameEngine {
                     "distress_ticks": c.distress_ticks,
                     "open_orders": open_orders_by_owner.get(&c.id).cloned().unwrap_or_default(),
                     "plots_count": c.plots.len(),
+                    "plots": plots_detail,
                     "open_orders_count": order_counts_by_owner.get(&c.id).copied().unwrap_or(0),
                     "buildings": blds,
                     "ships": ships,

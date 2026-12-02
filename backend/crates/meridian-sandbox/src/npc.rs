@@ -1381,18 +1381,7 @@ pub fn decide_npc_intents_with_memory(
             }
         }
 
-        let min_loss_ticks = if snap
-            .supply_gap
-            .building_counts
-            .get(&bld.building_type)
-            .copied()
-            .unwrap_or(0)
-            > 25
-        {
-            (bld.cycle_ticks.max(10) * 4).max(64)
-        } else {
-            (bld.cycle_ticks.max(10) * 6).max(96)
-        };
+        let min_loss_ticks = (bld.cycle_ticks.max(10) * 4).max(60);
         let zombie_ticks = (bld.cycle_ticks.max(10) * 18).max(420);
 
         // Consider demolishing chronically unprofitable/glutted facility to switch industries
@@ -1451,7 +1440,32 @@ pub fn decide_npc_intents_with_memory(
                         if alt_margin >= 0.22 && alt_margin > best_margin + 0.25 {
                             demolish_candidate = Some((bld.plot_id, bld.id));
                         }
-                    } else if loss_count >= zombie_ticks {
+                    } else if mem.planned_build.is_none() {
+                        let best_alt_plan = best_buildable_facility(
+                            snap,
+                            catalog,
+                            plot_v,
+                            freed_slots,
+                            &salvage_mats,
+                            &empty_reserved,
+                            &est_input_cost,
+                            &est_output_value,
+                            &company_total_stock,
+                            eff_hoard,
+                            false,
+                        );
+                        if let Some((plan_bt, plan_score)) = best_alt_plan {
+                            if plan_score >= 0.22 && plan_score > best_margin + 0.25 {
+                                demolish_candidate = Some((bld.plot_id, bld.id));
+                                mem.planned_build = Some(PlannedBuild {
+                                    plot_id: bld.plot_id,
+                                    building_type: plan_bt,
+                                    started_tick: snap.tick,
+                                });
+                            }
+                        }
+                    }
+                    if demolish_candidate.is_none() && loss_count >= zombie_ticks {
                         // Chronic zombie facility (>420t stalled/unprofitable): salvage 50% mats & free slot,
                         // unless its chosen recipe outputs a good with active city demand on this planet.
                         let serves_city_demand = catalog
@@ -2328,11 +2342,16 @@ pub fn decide_npc_intents_with_memory(
             }
         }
 
+        let comp_hash_tick = snap
+            .company
+            .id
+            .bytes()
+            .fold(0u64, |acc, b| acc.wrapping_mul(131).wrapping_add(b as u64));
+        let run_expand_scan = (snap.tick.wrapping_add(comp_hash_tick)) % 4 == 0;
+
         if !bought_ship
             && !has_building_site_in_progress
-            && exp_score > 0.55
-            && avg_margin > 0.05
-            && cash_f > min_exp_cash
+            && cash_f > safety_cash_floor * 1.1
         {
             if let Some(target_plot) = snap
                 .company
@@ -2340,30 +2359,15 @@ pub fn decide_npc_intents_with_memory(
                 .iter()
                 .find(|p| p.used_slots < p.capacity && Some(p.id) != demolish_plot_id)
             {
-                let empty_map = HashMap::new();
-                let mut reserved_mats: HashMap<String, u32> = HashMap::new();
-                for ((loc, it), &q) in &loc_used_this_tick {
-                    if loc == &target_plot.planet_id {
-                        *reserved_mats.entry(it.clone()).or_insert(0) += q;
+                if run_expand_scan {
+                    let empty_map = HashMap::new();
+                    let mut reserved_mats: HashMap<String, u32> = HashMap::new();
+                    for ((loc, it), &q) in &loc_used_this_tick {
+                        if loc == &target_plot.planet_id {
+                            *reserved_mats.entry(it.clone()).or_insert(0) += q;
+                        }
                     }
-                }
-                let best_immediate = best_buildable_facility(
-                    snap,
-                    catalog,
-                    target_plot,
-                    0,
-                    &empty_map,
-                    &reserved_mats,
-                    &est_input_cost,
-                    &est_output_value,
-                    &company_total_stock,
-                    eff_hoard,
-                    true,
-                )
-                .filter(|(_, m)| *m > 0.08);
-
-                let best_planned = if mem.planned_build.is_none() {
-                    best_buildable_facility(
+                    let best_immediate = best_buildable_facility(
                         snap,
                         catalog,
                         target_plot,
@@ -2374,39 +2378,60 @@ pub fn decide_npc_intents_with_memory(
                         &est_output_value,
                         &company_total_stock,
                         eff_hoard,
-                        false,
+                        true,
                     )
-                    .filter(|(_, m)| *m > 0.15)
-                } else {
-                    None
-                };
+                    .filter(|(_, m)| *m > 0.08);
 
-                match (best_immediate, best_planned) {
-                    (Some((imm_bt, imm_s)), Some((plan_bt, plan_s)))
-                        if plan_bt != imm_bt && plan_s > imm_s + 0.35 =>
-                    {
-                        mem.planned_build = Some(PlannedBuild {
-                            plot_id: target_plot.id,
-                            building_type: plan_bt,
-                            started_tick: snap.tick,
-                        });
+                    let best_planned = if mem.planned_build.is_none() {
+                        best_buildable_facility(
+                            snap,
+                            catalog,
+                            target_plot,
+                            0,
+                            &empty_map,
+                            &reserved_mats,
+                            &est_input_cost,
+                            &est_output_value,
+                            &company_total_stock,
+                            eff_hoard,
+                            false,
+                        )
+                        .filter(|(_, m)| *m > 0.15)
+                    } else {
+                        None
+                    };
+
+                    match (best_immediate, best_planned) {
+                        (Some((imm_bt, imm_s)), Some((plan_bt, plan_s)))
+                            if plan_bt != imm_bt && plan_s > imm_s + 0.35 =>
+                        {
+                            mem.planned_build = Some(PlannedBuild {
+                                plot_id: target_plot.id,
+                                building_type: plan_bt,
+                                started_tick: snap.tick,
+                            });
+                        }
+                        (Some((imm_bt, _)), _) => {
+                            intents.push(Intent::BuildFacility {
+                                plot_id: target_plot.id,
+                                building_type: imm_bt,
+                            });
+                        }
+                        (None, Some((plan_bt, _))) => {
+                            mem.planned_build = Some(PlannedBuild {
+                                plot_id: target_plot.id,
+                                building_type: plan_bt,
+                                started_tick: snap.tick,
+                            });
+                        }
+                        (None, None) => {}
                     }
-                    (Some((imm_bt, _)), _) => {
-                        intents.push(Intent::BuildFacility {
-                            plot_id: target_plot.id,
-                            building_type: imm_bt,
-                        });
-                    }
-                    (None, Some((plan_bt, _))) => {
-                        mem.planned_build = Some(PlannedBuild {
-                            plot_id: target_plot.id,
-                            building_type: plan_bt,
-                            started_tick: snap.tick,
-                        });
-                    }
-                    (None, None) => {}
                 }
-            } else if snap.company.plots.len() < 5 {
+            } else if snap.company.plots.len() < 5
+                && exp_score > 0.55
+                && avg_margin > 0.05
+                && cash_f > min_exp_cash
+            {
                 if let Some(p_view) = snap.planets.get(home_pid) {
                     let prim_price = p_view.primary_land_price;
                     let best_listing = p_view
@@ -2710,26 +2735,12 @@ where
                 .map(|o| snap.supply_gap.item_vacancy.get(&o.item).copied().unwrap_or(0.0))
                 .fold(0.0f64, f64::max);
 
-            let vacancy_bonus = if is_ready && global_bt_cnt == 0 {
-                1.6 * max_out_vacancy.max(1.0)
-            } else if is_ready && global_bt_cnt < 3 {
-                0.75 * max_out_vacancy.max(0.5)
-            } else {
-                0.25 * max_out_vacancy
-            };
-            let crowding_penalty = if global_bt_cnt >= 20 {
-                ((global_bt_cnt - 15) as f64 * 0.015).min(0.8)
-            } else {
-                0.0
-            };
+            let crowding_factor = 1.0 / (1.0 + global_bt_cnt as f64 * 0.15);
+            let vacancy_bonus = max_out_vacancy * crowding_factor * (if is_ready { 1.5 } else { 0.25 });
             let bt_hash = bt.bytes().fold(0u64, |a, b| a.wrapping_mul(31).wrapping_add(b as u64));
-            let diversity_jitter = if global_bt_cnt < 3 {
-                (((comp_hash ^ bt_hash) % 17) as f64) * 0.015
-            } else {
-                0.0
-            };
-            let total_score = best_rec_margin + vacancy_bonus - crowding_penalty + diversity_jitter;
-            if best_rec_margin > -0.5 || (is_ready && global_bt_cnt < 2 && max_out_vacancy >= 1.0) {
+            let diversity_jitter = (((comp_hash ^ bt_hash) % 17) as f64) * 0.015 * crowding_factor;
+            let total_score = best_rec_margin + vacancy_bonus + diversity_jitter;
+            if best_rec_margin > -0.5 || (is_ready && max_out_vacancy > 0.5) {
                 Some(((*bt).clone(), total_score))
             } else {
                 None
