@@ -3000,16 +3000,40 @@ impl World {
                 }
                 let need = amount.map(|a| a.min(room)).unwrap_or(room);
                 let loc = comp.ships[idx].location.clone();
+                let orbital_sid = if loc.starts_with("ST:") {
+                    None
+                } else {
+                    Some(
+                        self.planets
+                            .get(&loc)
+                            .map(|p| p.station_id.clone())
+                            .unwrap_or_else(|| format!("ST:{loc}")),
+                    )
+                };
+                let comp = self.companies.get_mut(company_id).unwrap();
                 if loc.starts_with("ST:") {
                     if comp.station_qty(&loc, &fuel_item) < need {
                         return Err((ERR_NOT_ENOUGH_RESOURCES, "insufficient fuel at station"));
                     }
                     comp.add_station_qty(&loc, &fuel_item, -(need as i64));
                 } else {
-                    if comp.ground_qty(&loc, &fuel_item) < need {
-                        return Err((ERR_NOT_ENOUGH_RESOURCES, "insufficient fuel on ground"));
+                    let g_have = comp.ground_qty(&loc, &fuel_item);
+                    let sid = orbital_sid.as_deref().unwrap_or("");
+                    let st_have = comp.station_qty(sid, &fuel_item);
+                    if g_have + st_have < need {
+                        return Err((
+                            ERR_NOT_ENOUGH_RESOURCES,
+                            "insufficient fuel on ground or orbital station",
+                        ));
                     }
-                    comp.add_ground_qty(&loc, &fuel_item, -(need as i64));
+                    let take_g = g_have.min(need);
+                    let take_st = need - take_g;
+                    if take_g > 0 {
+                        comp.add_ground_qty(&loc, &fuel_item, -(take_g as i64));
+                    }
+                    if take_st > 0 {
+                        comp.add_station_qty(sid, &fuel_item, -(take_st as i64));
+                    }
                 }
                 comp.ships[idx].fuel = comp.ships[idx].fuel.saturating_add(need);
                 Ok(())
