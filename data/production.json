@@ -302,7 +302,7 @@
     {
       "id": "water",
       "name": "水",
-      "role": "city_consume",
+      "role": "planet_supply",
       "profession": "env_recycle",
       "demand_category": "env_support",
       "wealth_tier": 1,
@@ -514,7 +514,7 @@
     {
       "id": "building_mat",
       "name": "建材",
-      "role": "city_consume",
+      "role": "planet_supply",
       "profession": "mining_ind",
       "demand_category": "infra_tools",
       "wealth_tier": 2,
@@ -643,7 +643,7 @@
     {
       "id": "adv_building_mat",
       "name": "高级建材",
-      "role": "city_consume",
+      "role": "planet_supply",
       "profession": "mining_ind",
       "demand_category": "infra_tools",
       "wealth_tier": 3,
@@ -659,7 +659,7 @@
     {
       "id": "repair_kit",
       "name": "维修件",
-      "role": "city_consume",
+      "role": "planet_supply",
       "profession": "mining_ind",
       "demand_category": "infra_tools",
       "wealth_tier": 3,
@@ -675,7 +675,7 @@
     {
       "id": "simple_rations",
       "name": "简单口粮",
-      "role": "city_consume",
+      "role": "planet_supply",
       "profession": "agri_bio",
       "demand_category": "daily_life",
       "wealth_tier": 1,
@@ -691,7 +691,7 @@
     {
       "id": "beverage",
       "name": "饮料",
-      "role": "city_consume",
+      "role": "planet_supply",
       "profession": "agri_bio",
       "demand_category": "daily_life",
       "wealth_tier": 2,
@@ -707,7 +707,7 @@
     {
       "id": "alcohol",
       "name": "酒",
-      "role": "city_consume",
+      "role": "planet_supply",
       "profession": "agri_bio",
       "demand_category": "daily_life",
       "wealth_tier": 3,
@@ -723,7 +723,7 @@
     {
       "id": "basic_clothing",
       "name": "基础衣物",
-      "role": "city_consume",
+      "role": "planet_supply",
       "profession": "agri_bio",
       "demand_category": "daily_life",
       "wealth_tier": 2,
@@ -739,7 +739,7 @@
     {
       "id": "med_supply",
       "name": "医疗物品",
-      "role": "city_consume",
+      "role": "planet_supply",
       "profession": "agri_bio",
       "demand_category": "daily_life",
       "wealth_tier": 2,
@@ -771,7 +771,7 @@
     {
       "id": "tobacco",
       "name": "烟草（预留）",
-      "role": "city_consume",
+      "role": "planet_supply",
       "profession": "agri_bio",
       "demand_category": "daily_life",
       "wealth_tier": 3,
@@ -835,7 +835,7 @@
     {
       "id": "computer",
       "name": "计算机",
-      "role": "city_consume",
+      "role": "planet_supply",
       "profession": "mining_ind",
       "demand_category": "infra_tools",
       "wealth_tier": 4,
@@ -915,7 +915,7 @@
     {
       "id": "life_support",
       "name": "维生设备",
-      "role": "city_consume",
+      "role": "planet_supply",
       "profession": "env_recycle",
       "demand_category": "env_support",
       "wealth_tier": 3,
@@ -931,7 +931,7 @@
     {
       "id": "adv_fuel",
       "name": "高性能燃料",
-      "role": "city_consume",
+      "role": "planet_supply",
       "profession": "env_recycle",
       "demand_category": "env_support",
       "wealth_tier": 5,
@@ -947,7 +947,7 @@
     {
       "id": "fine_rations",
       "name": "精致口粮",
-      "role": "city_consume",
+      "role": "planet_supply",
       "profession": "agri_bio",
       "demand_category": "daily_life",
       "wealth_tier": 3,
@@ -963,7 +963,7 @@
     {
       "id": "adv_clothing",
       "name": "高级衣物",
-      "role": "city_consume",
+      "role": "planet_supply",
       "profession": "agri_bio",
       "demand_category": "daily_life",
       "wealth_tier": 4,
@@ -979,7 +979,7 @@
     {
       "id": "hazmat_suit",
       "name": "防护服",
-      "role": "city_consume",
+      "role": "planet_supply",
       "profession": "env_recycle",
       "demand_category": "env_support",
       "wealth_tier": 4,
@@ -996,7 +996,7 @@
     {
       "id": "ship_small",
       "name": "小型飞船",
-      "role": "ship",
+      "role": "capital",
       "profession": "mining_ind",
       "demand_category": "infra_tools",
       "wealth_tier": 5,
@@ -1013,7 +1013,7 @@
     {
       "id": "ship_medium",
       "name": "中型飞船",
-      "role": "ship",
+      "role": "capital",
       "profession": "mining_ind",
       "demand_category": "infra_tools",
       "wealth_tier": 5,
@@ -1030,7 +1030,7 @@
     {
       "id": "ship_large",
       "name": "大型飞船",
-      "role": "ship",
+      "role": "capital",
       "profession": "mining_ind",
       "demand_category": "infra_tools",
       "wealth_tier": 5,
@@ -1047,7 +1047,7 @@
     {
       "id": "civil_ship",
       "name": "民用飞船",
-      "role": "city_consume",
+      "role": "planet_supply",
       "profession": "mining_ind",
       "demand_category": "infra_tools",
       "wealth_tier": 5,
@@ -1064,7 +1064,7 @@
     {
       "id": "luxury_rations",
       "name": "奢侈口粮",
-      "role": "city_consume",
+      "role": "planet_supply",
       "profession": "agri_bio",
       "demand_category": "daily_life",
       "wealth_tier": 5,
