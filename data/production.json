@@ -1218,11 +1218,7 @@
       "build_cost": [
         {
           "item": "building_mat",
-          "qty": 150
-        },
-        {
-          "item": "refined_ore",
-          "qty": 25
+          "qty": 100
         }
       ],
       "description": "T2 初级加工厂，生产结构建材与天然纤维原料。"
