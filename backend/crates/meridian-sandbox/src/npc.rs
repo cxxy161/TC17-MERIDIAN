@@ -2737,7 +2737,7 @@ where
                             .filter(|i| i.item != "waste")
                             .map(|i| i.qty as f64 * est_input_cost(&p_sid, &i.item))
                             .sum::<f64>();
-                    let m = (out_v - in_v) / in_v.max(1.0);
+                    let m = ((out_v - in_v) / in_v.max(1.0)).clamp(-1.0, 2.0);
                     let global_ready = snap
                         .supply_gap
                         .building_ready_tier
