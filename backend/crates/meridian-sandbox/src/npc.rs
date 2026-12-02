@@ -1315,6 +1315,18 @@ pub fn decide_npc_intents_with_memory(
             if unmet_survival_shortage && missing_inputs == 0 {
                 score += 1.5;
             }
+            if unreachable_missing == 0 && !all_outputs_glutted {
+                let out_vac = r
+                    .outputs
+                    .iter()
+                    .map(|o| snap.supply_gap.item_vacancy.get(&o.item).copied().unwrap_or(0.0))
+                    .fold(0.0f64, f64::max);
+                if out_vac > 0.0 {
+                    let rid_hash = rid.bytes().fold(0u64, |a, b| a.wrapping_mul(31).wrapping_add(b as u64));
+                    let split = (((bld.id ^ rid_hash) % 11) as f64) * 0.04;
+                    score += out_vac * 0.85 + split;
+                }
+            }
             if all_outputs_glutted {
                 score -= 6.0;
             }
@@ -2726,8 +2738,14 @@ where
                             .map(|i| i.qty as f64 * est_input_cost(&p_sid, &i.item))
                             .sum::<f64>();
                     let m = (out_v - in_v) / in_v.max(1.0);
+                    let global_ready = snap
+                        .supply_gap
+                        .building_ready_tier
+                        .get(bt)
+                        .copied()
+                        .unwrap_or(false);
                     if !runnable {
-                        m - 5.0
+                        if global_ready { m - 0.25 } else { m - 5.0 }
                     } else if all_glutted {
                         -2.0
                     } else {

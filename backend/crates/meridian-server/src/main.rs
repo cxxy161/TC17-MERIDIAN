@@ -88,7 +88,7 @@ async fn main() {
                     }
                 };
                 if wait_ms == 0 {
-                    tokio::task::yield_now().await;
+                    tokio::time::sleep(Duration::from_millis(1)).await;
                 } else {
                     tokio::time::sleep(Duration::from_millis(wait_ms)).await;
                 }
