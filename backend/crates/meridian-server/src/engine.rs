@@ -1455,9 +1455,27 @@ impl GameEngine {
         rows
     }
 
+    pub fn admin_grant_cash(&mut self, company_id: &str, amount: f64) -> Result<f64, String> {
+        if !amount.is_finite() || amount <= 0.0 || amount > 1e12 {
+            return Err("amount must be a positive finite number <= 1e12".to_string());
+        }
+        let Some(comp) = self.world.companies.get_mut(company_id) else {
+            return Err(format!("Company '{company_id}' not found"));
+        };
+        let add = meridian_core::types::to_money(amount);
+        comp.cash = comp.cash.saturating_add(add);
+        let new_cash = from_money(comp.cash);
+        self.push_sys_log(
+            "info",
+            format!("[ADMIN] 向公司 {company_id} 发放现金 +{amount:.2} Cr（当前 {new_cash:.2} Cr）"),
+        );
+        Ok(new_cash)
+    }
+
     pub fn admin_overview(&mut self) -> serde_json::Value {
         let ov_t0 = Instant::now();
         let mut order_counts_by_owner: HashMap<String, usize> = HashMap::new();
+        let mut open_orders_by_owner: HashMap<String, Vec<serde_json::Value>> = HashMap::new();
         let mut station_stats = serde_json::Map::new();
 
         for (sid, st) in &self.world.stations {
@@ -1466,10 +1484,34 @@ impl GameEngine {
             for o in st.bids.values().flat_map(|v| v.iter()) {
                 bid_count += 1;
                 *order_counts_by_owner.entry(o.owner_id.clone()).or_insert(0) += 1;
+                open_orders_by_owner
+                    .entry(o.owner_id.clone())
+                    .or_default()
+                    .push(serde_json::json!({
+                        "order_id": o.order_id,
+                        "station_id": sid,
+                        "item_id": o.item_id,
+                        "side": "buy",
+                        "price": from_money(o.price),
+                        "qty": o.total_qty,
+                        "remaining_qty": o.qty,
+                    }));
             }
             for o in st.asks.values().flat_map(|v| v.iter()) {
                 ask_count += 1;
                 *order_counts_by_owner.entry(o.owner_id.clone()).or_insert(0) += 1;
+                open_orders_by_owner
+                    .entry(o.owner_id.clone())
+                    .or_default()
+                    .push(serde_json::json!({
+                        "order_id": o.order_id,
+                        "station_id": sid,
+                        "item_id": o.item_id,
+                        "side": "sell",
+                        "price": from_money(o.price),
+                        "qty": o.total_qty,
+                        "remaining_qty": o.qty,
+                    }));
             }
             station_stats.insert(
                 sid.clone(),
@@ -1633,6 +1675,7 @@ impl GameEngine {
                     "debt": from_money(c.debt),
                     "net_liquid": from_money(c.cash + c.savings - c.debt),
                     "distress_ticks": c.distress_ticks,
+                    "open_orders": open_orders_by_owner.get(&c.id).cloned().unwrap_or_default(),
                     "plots_count": c.plots.len(),
                     "open_orders_count": order_counts_by_owner.get(&c.id).copied().unwrap_or(0),
                     "buildings": blds,

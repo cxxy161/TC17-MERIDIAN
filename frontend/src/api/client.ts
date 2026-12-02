@@ -299,6 +299,57 @@ export const accountApi = {
     return accountRequest<T>('/api/admin/overview');
   },
 
+  adminPlayerSandbox<T = unknown>(companyId: string): Promise<T> {
+    return accountRequest<T>(`/api/admin/player/${encodeURIComponent(companyId)}/sandbox`);
+  },
+
+  adminScriptToggle(companyId: string, enabled: boolean): Promise<{ ok: boolean }> {
+    return accountRequest<{ ok: boolean }>(
+      `/api/admin/player/${encodeURIComponent(companyId)}/script-toggle`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled }),
+      },
+    );
+  },
+
+  adminGrantCash(
+    companyId: string,
+    amount: number,
+  ): Promise<{ ok: boolean; company_id: string; amount: number; cash: number }> {
+    return accountRequest<{ ok: boolean; company_id: string; amount: number; cash: number }>(
+      `/api/admin/player/${encodeURIComponent(companyId)}/grant-cash`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ amount }),
+      },
+    );
+  },
+
+  adminUserStatus(userId: number, status: string): Promise<{ ok: boolean }> {
+    return accountRequest<{ ok: boolean }>(`/api/admin/users/${userId}/status`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status }),
+    });
+  },
+
+  adminUserKick(userId: number): Promise<{ ok: boolean }> {
+    return accountRequest<{ ok: boolean }>(`/api/admin/users/${userId}/kick`, {
+      method: 'POST',
+    });
+  },
+
+  adminUserPassword(userId: number, password: string): Promise<{ ok: boolean }> {
+    return accountRequest<{ ok: boolean }>(`/api/admin/users/${userId}/password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password }),
+    });
+  },
+
   revokeSessions(
     target: { session_id: string | number } | { all: true },
   ): Promise<{ ok: boolean }> {

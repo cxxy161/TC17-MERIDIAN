@@ -19,9 +19,69 @@ export interface LogHistoryLine {
 
 export interface ActionNotice {
   id: number;
-  level: 'info' | 'error';
+  level: 'info' | 'success' | 'error';
   tick: number;
   message: string;
+}
+
+const ACTION_LABEL_ZH: Record<string, string> = {
+  buyPlot: '购买地块',
+  listLand: '挂牌出售地块',
+  cancelLand: '取消地块挂牌',
+  buildFacility: '建造设施',
+  demolishFacility: '拆除设施',
+  setRecipe: '切换配方',
+  toggleBuilding: '切换运行状态',
+  setActive: '切换运行状态',
+  createOrder: '提交挂单',
+  cancelOrder: '撤单',
+  dealOrder: '吃单成交',
+  dispatch: '派遣飞船',
+  refuelShip: '飞船加油',
+  repair: '维修飞船',
+  repairBuilding: '维修工厂',
+  deployShip: '部署飞船',
+  packShip: '打包飞船',
+  bank: '银行操作',
+};
+
+const REASON_ZH_RULES: Array<[RegExp, string]> = [
+  [/insufficient repair parts/i, '维修件不足'],
+  [/insufficient cash|not enough cash/i, '现金不足'],
+  [/not enough fuel|insufficient fuel/i, '燃料不足'],
+  [/insufficient.*inventory|not enough resources|insufficient.*materials|insufficient.*hulls/i, '物资或库存不足'],
+  [/insufficient.*storage|storage full|no room/i, '仓库空间不足'],
+  [/ship is in flight|busy/i, '飞船正在航行或忙碌中'],
+  [/already at full durability/i, '耐久已满，无需维修'],
+  [/only tier 3\+ factories require repair/i, '仅 T3 及以上工厂需要维修'],
+  [/not building owner|not owner/i, '非设施或飞船所有者'],
+  [/not found/i, '目标不存在'],
+  [/invalid or non-deployable ship_type/i, '该飞船类型不可部署'],
+  [/invalid/i, '参数或目标无效'],
+  [/no route/i, '无直达航线'],
+  [/exceeds.*capacity|overload/i, '超出货舱载重上限'],
+  [/slots/i, '地块槽位不足'],
+  [/cargo.*not empty|non-empty cargo/i, '货舱未清空'],
+];
+
+function translateUiErrorText(raw: string): string {
+  for (const [re, zh] of REASON_ZH_RULES) {
+    if (re.test(raw)) return zh;
+  }
+  return raw;
+}
+
+function formatUiRejection(code: number, act: string, reason: string): string {
+  const actZh = ACTION_LABEL_ZH[act] ?? act;
+  const reasonZh = translateUiErrorText(reason);
+  const codeHint =
+    code === -3 ? '资源不足'
+      : code === -4 ? '目标忙碌'
+        : code === -2 ? '权限不足'
+          : code === -5 ? '目标不存在'
+            : code === -1 ? '参数无效'
+              : '操作失败';
+  return `${actZh}失败：${reasonZh || codeHint}`;
 }
 
 export interface QuoteSample {
@@ -420,6 +480,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
             ).filter((r) => r.action.startsWith('manual:'));
 
             // Match queued UI actions that were scheduled for <= msg.tick against rejections
+            const successNotices: ActionNotice[] = [];
             if (pendingUiIntents.length > 0 || manualRejections.length > 0) {
               const due = pendingUiIntents.filter((p) => p.targetTick <= msg.tick);
               pendingUiIntents = pendingUiIntents.filter((p) => p.targetTick > msg.tick);
@@ -437,6 +498,16 @@ export const useGameStore = create<GameStore>((set, get) => ({
                     tick: msg.tick,
                     level: 'result',
                     message: `[UI] 已结算生效：${p.label}`,
+                  });
+                  const sid = actionNoticeSeq++;
+                  actionNoticeTimers[sid] = window.setTimeout(() => {
+                    get().dismissActionNotice(sid);
+                  }, 4000);
+                  successNotices.push({
+                    id: sid,
+                    level: 'success',
+                    tick: msg.tick,
+                    message: `操作成功：${p.label}`,
                   });
                 }
               }
@@ -456,8 +527,8 @@ export const useGameStore = create<GameStore>((set, get) => ({
               }));
             }
 
-            if (manualRejections.length > 0) {
-              const newNotices: ActionNotice[] = manualRejections.map((r) => {
+            if (manualRejections.length > 0 || successNotices.length > 0) {
+              const errNotices: ActionNotice[] = manualRejections.map((r) => {
                 const id = actionNoticeSeq++;
                 const act = r.action.replace(/^manual:/, '');
                 actionNoticeTimers[id] = window.setTimeout(() => {
@@ -467,11 +538,11 @@ export const useGameStore = create<GameStore>((set, get) => ({
                   id,
                   level: 'error',
                   tick: msg.tick,
-                  message: `操作结算失败 [${r.code}]：${act}(${r.target}) — ${r.reason}`,
+                  message: formatUiRejection(r.code, act, r.reason),
                 };
               });
               set((prev) => ({
-                actionNotices: [...prev.actionNotices, ...newNotices].slice(-6),
+                actionNotices: [...prev.actionNotices, ...successNotices, ...errNotices].slice(-6),
               }));
             }
 
@@ -726,7 +797,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
         consoleHistory: [...prev.consoleHistory, uiErrLine].slice(-500),
         actionNotices: [
           ...prev.actionNotices,
-          { id, level: 'error' as const, tick: curTick, message: `提交失败：${label} — ${msg}` },
+          { id, level: 'error' as const, tick: curTick, message: `${label}提交失败：${translateUiErrorText(msg)}` },
         ].slice(-6),
       }));
     }

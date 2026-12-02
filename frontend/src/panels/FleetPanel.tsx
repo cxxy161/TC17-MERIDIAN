@@ -67,6 +67,29 @@ interface StockRow {
   qty: number;
 }
 
+const LAST_DEST_STORAGE_KEY = 'meridian.fleet.lastDestByLoc.v1';
+
+function readLastDestMap(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(LAST_DEST_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, string>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveLastDestForLoc(loc: string, dest: string) {
+  if (!loc || !dest) return;
+  try {
+    const next = { ...readLastDestMap(), [loc]: dest };
+    localStorage.setItem(LAST_DEST_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export const FleetPanel: React.FC<PaneProps> = ({ openTemp }) => {
   const state = useGameStore((s) => s.state);
   const sendIntent = useGameStore((s) => s.sendIntent);
@@ -138,12 +161,28 @@ export const FleetPanel: React.FC<PaneProps> = ({ openTemp }) => {
    * The first legal route of the selected ship is the fallback, and an explicit pick is kept only
    * while it is still reachable from that ship's current location.
    */
+  const [lastDestByLoc, setLastDestByLoc] = useState<Record<string, string>>(() => readLastDestMap());
+
+  useEffect(() => {
+    setDestId(null);
+  }, [activeShip?.id, activeShip?.location]);
+
+  const handleDestChange = (nextDest: string) => {
+    setDestId(nextDest);
+    if (activeShip?.location && nextDest) {
+      saveLastDestForLoc(activeShip.location, nextDest);
+      setLastDestByLoc((prev) => ({ ...prev, [activeShip.location]: nextDest }));
+    }
+  };
+
   const usableDests = useMemo(() => destOptions.filter((o) => !o.disabled), [destOptions]);
 
   const effectiveDest = useMemo(() => {
     if (destId && usableDests.some((o) => o.id === destId)) return destId;
+    const saved = activeShip ? lastDestByLoc[activeShip.location] : undefined;
+    if (saved && usableDests.some((o) => o.id === saved)) return saved;
     return usableDests[0]?.id ?? '';
-  }, [usableDests, destId]);
+  }, [usableDests, destId, activeShip, lastDestByLoc]);
 
   const baseRouteSpec =
     activeShip && effectiveDest ? routes[activeShip.location]?.[effectiveDest] : undefined;
@@ -537,7 +576,7 @@ export const FleetPanel: React.FC<PaneProps> = ({ openTemp }) => {
                     <SearchSelect
                       options={destOptions}
                       value={effectiveDest || null}
-                      onChange={setDestId}
+                      onChange={handleDestChange}
                       placeholder="搜索目的地…"
                       emptyLabel={usableDests.length > 0 ? '选择目的地' : '无可用航线'}
                       disabled={usableDests.length === 0}
@@ -623,6 +662,21 @@ export const FleetPanel: React.FC<PaneProps> = ({ openTemp }) => {
                               }}
                               className="w-16 shrink-0 bg-[#191f27] border border-slate-700 px-1.5 py-1 text-right mono rounded-sm"
                             />
+                            {(() => {
+                              const remainingCap = Math.max(0, capacity - (totalSelected - r.qty));
+                              const maxFill = Math.min(r.max, remainingCap);
+                              return (
+                                <button
+                                  type="button"
+                                  disabled={maxFill <= 0}
+                                  onClick={() => setCargoDraft((prev) => ({ ...prev, [r.id]: maxFill }))}
+                                  className="pill-btn py-0.5 px-1.5 text-[9px] mono text-sky-300 border-sky-500/40 disabled:opacity-35 shrink-0"
+                                  title={`一键装满至 ${maxFill}`}
+                                >
+                                  MAX
+                                </button>
+                              );
+                            })()}
                           </div>
                         );
                       })}

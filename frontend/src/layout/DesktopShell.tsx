@@ -993,7 +993,9 @@ export const DesktopShell: React.FC = () => {
               className={`pointer-events-auto flex items-start justify-between gap-2 px-2.5 py-1.5 rounded-[3px] border text-[11px] shadow-xl backdrop-blur-sm ${
                 n.level === 'error'
                   ? 'bg-[#2a171c]/95 border-rose-500/55 text-rose-200'
-                  : 'bg-[#1a2634]/95 border-sky-500/45 text-sky-100'
+                  : n.level === 'success'
+                    ? 'bg-[#142a21]/95 border-emerald-500/55 text-emerald-100'
+                    : 'bg-[#1a2634]/95 border-sky-500/45 text-sky-100'
               }`}
             >
               <div className="min-w-0 leading-snug break-all">

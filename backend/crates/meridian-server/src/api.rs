@@ -79,6 +79,7 @@ pub fn build_router(engine: SharedEngine, dist_dir: Option<PathBuf>) -> Router {
         .route("/api/admin/overview", get(admin_overview_handler))
         .route("/api/admin/player/{company_id}/sandbox", get(admin_player_sandbox_handler))
         .route("/api/admin/player/{company_id}/script-toggle", post(admin_script_toggle_handler))
+        .route("/api/admin/player/{company_id}/grant-cash", post(admin_grant_cash_handler))
         .route("/api/admin/users/{user_id}/status", post(admin_user_status_handler))
         .route("/api/admin/users/{user_id}/kick", post(admin_user_kick_handler))
         .route("/api/admin/users/{user_id}/password", post(admin_user_password_handler))
@@ -320,8 +321,8 @@ struct HealthResp {
     companies_count: usize,
 }
 
-async fn admin_page_handler() -> Html<&'static str> {
-    Html(ADMIN_HTML)
+async fn admin_page_handler() -> axum::response::Redirect {
+    axum::response::Redirect::temporary("/")
 }
 
 async fn favicon_handler() -> ([(header::HeaderName, &'static str); 2], &'static str) {
@@ -399,6 +400,29 @@ async fn admin_script_toggle_handler(
         .map_err(internal_error)?;
     eng.mark_player_memory_saved(&company_id, &mem_copy, req.enabled);
     Ok(Json(serde_json::json!({ "ok": true, "company_id": company_id, "enabled": req.enabled })))
+}
+
+#[derive(Deserialize)]
+struct GrantCashReq {
+    amount: f64,
+}
+
+async fn admin_grant_cash_handler(
+    _admin: AdminUser,
+    State(engine): State<SharedEngine>,
+    Path(company_id): Path<String>,
+    Json(req): Json<GrantCashReq>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let mut eng = engine.lock().await;
+    let new_cash = eng
+        .admin_grant_cash(&company_id, req.amount)
+        .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+    Ok(Json(serde_json::json!({
+        "ok": true,
+        "company_id": company_id,
+        "amount": req.amount,
+        "cash": new_cash
+    })))
 }
 
 #[derive(Deserialize)]
