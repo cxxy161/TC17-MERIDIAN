@@ -73,7 +73,7 @@ export function useEntitySearch(opts: UseEntitySearchOptions = {}): EntityOption
         key: `planet-${planet.id}`,
         group: '行星',
         label: planet.name,
-        sub: `人口 ${Math.round(planet.population).toLocaleString()} · 繁荣 ${planet.prosperity.toFixed(2)}x · ${planet.id}`,
+        sub: `T${planet.wealth_tier} · 人口 ${Math.round(planet.population).toLocaleString()} · 繁荣 ${planet.prosperity.toFixed(2)}x · ${planet.id}`,
         keywords: `${planet.id} ${planet.archetype} 行星 星球`,
         badge: planet.archetype,
         content: { kind: 'planet', params: { planetId: planet.id } },

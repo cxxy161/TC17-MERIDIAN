@@ -48,7 +48,7 @@ export const DemandPanel: React.FC<PaneProps> = ({ params, setParams, openTemp }
       world.planets.map((p) => ({
         id: p.id,
         label: p.name,
-        sub: `人口 ${Math.round(p.population).toLocaleString()} · 繁荣 ${p.prosperity.toFixed(2)}x · ${p.id}`,
+        sub: `T${p.wealth_tier} · 人口 ${Math.round(p.population).toLocaleString()} · 繁荣 ${p.prosperity.toFixed(2)}x · ${p.id}`,
         keywords: `${p.id} ${p.name} ${p.archetype}`,
         facets: { tier: String(p.wealth_tier) },
       })),

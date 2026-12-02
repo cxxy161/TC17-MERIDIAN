@@ -173,7 +173,7 @@ export const PlanetPanel: React.FC<PaneProps> = ({ params, setParams, openTemp }
             <div className="flex-1 min-w-0 px-2 py-[3px] text-right mono truncate">
               {cityCount > 0 || pSum.population > 0 ? (
                 <span className="text-emerald-300">
-                  {pSum.prosperity.toFixed(2)}x ({pSum.wealth_tier}级)
+                  T{pSum.wealth_tier} · {pSum.prosperity.toFixed(2)}x
                 </span>
               ) : (
                 <span className="text-slate-400">-- (无原生城市)</span>

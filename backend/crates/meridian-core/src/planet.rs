@@ -593,8 +593,9 @@ impl Planet {
         let win_sat = self.prosperity_window.iter().sum::<f64>() / self.prosperity_window.len().max(1) as f64;
         let win_surv = self.survival_window.iter().sum::<f64>() / self.survival_window.len().max(1) as f64;
 
-        // Smooth target-tracking prosperity (driven by overall consumption quality `win_sat`)
-        let target_pros = ((win_sat - 0.12) * 2.6).clamp(0.30, 2.30);
+        // Smooth target-tracking prosperity (steady-state healthy supply reaches T4 >= 1.50)
+        let eff_quality = win_sat.max(win_surv * 0.85);
+        let target_pros = (0.35 + eff_quality * 2.15).clamp(0.30, 2.30);
         self.prosperity = (self.prosperity + (target_pros - self.prosperity) * 0.002).clamp(0.30, 5.0);
 
         // 5-tier wealth graduation with gentle hysteresis (never locks below Tier 1)
@@ -633,9 +634,9 @@ impl Planet {
             } else {
                 win_sat
             };
-            // Demographic transition: T1-T2 grows fast to build scale; T3+ dampens birth rate as wealth rises
-            let wealth_damp = if self.prosperity > 1.15 {
-                1.0 / (1.0 + (self.prosperity - 1.15) * 2.5)
+            // Demographic transition: T1-T3 grows fast to build scale; T4+ dampens birth rate as wealth rises
+            let wealth_damp = if self.prosperity > 1.35 {
+                1.0 / (1.0 + (self.prosperity - 1.35) * 2.5)
             } else {
                 1.0
             };

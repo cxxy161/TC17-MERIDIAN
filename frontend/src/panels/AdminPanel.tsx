@@ -826,7 +826,7 @@ export const AdminPanel: React.FC<PaneProps> = () => {
                     {(data?.planets ?? []).map((p) => (
                       <tr key={p.id} className="border-b border-slate-800/50">
                         <td className="py-1 pr-2">{p.name} ({p.id})</td>
-                        <td className="py-1 pr-2 text-right">Lv.{p.wealth_tier}</td>
+                        <td className="py-1 pr-2 text-right">T{p.wealth_tier}</td>
                         <td className="py-1 pr-2 text-right">{fmt(p.population)}</td>
                         <td className="py-1 pr-2 text-right">{(p.prosperity * 100).toFixed(1)}%</td>
                         <td className="py-1 pr-2 text-right text-emerald-300">{fmt(p.treasury, 0)}</td>
