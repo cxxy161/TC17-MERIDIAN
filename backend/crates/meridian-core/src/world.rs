@@ -14,11 +14,11 @@ use crate::schema::{ItemRole, ProductionCatalog};
 use crate::snapshot::{
     BuildingView, LandListingView, PlanetView, PlotView, PublicCompanyDetail,
     PublicCompanyPlotView, PublicCompanySummary, PublicLandTileView, SelfView, SharedSnapshot,
-    ShipView, SiteView, StarSystemView, WorldSnapshot,
+    ShipView, SiteView, StarSystemView, SupplyGapSummary, WorldSnapshot,
 };
 use crate::types::{
     bps_of, checked_notional, from_money, price_band_max, price_in_band, to_money, BankOpKind,
-    BuildingId, CompanyId, Intent, ItemId, ListingId, Money, OrderId, OrderSide, PlanetId, PlotId,
+    BuildingId, BuildingTypeId, CompanyId, Intent, ItemId, ListingId, Money, OrderId, OrderSide, PlanetId, PlotId,
     RejectedIntent, RetCode, ShipId, SlotId, StationId, BANK_MIN_RESERVE_BPS, ERR_BUSY, ERR_FULL,
     ERR_INVALID_ARGS, ERR_INVALID_TARGET, ERR_NOT_ENOUGH_CREDITS, ERR_NOT_ENOUGH_RESOURCES,
     ERR_NOT_FOUND, ERR_NOT_IN_RANGE, ERR_NOT_OWNER, ERR_NO_PATH, LOAN_TERM_TICKS,
@@ -4074,6 +4074,122 @@ impl World {
             station_storage_capacities.insert(sid.clone(), self.station_storage_capacity(sid));
         }
 
+        // Compute global supply-gap summary once per tick (shared across all NPCs via Arc)
+        let mut gap_building_counts: HashMap<BuildingTypeId, u32> = HashMap::new();
+        for b in self.buildings.values() {
+            *gap_building_counts.entry(b.building_type.clone()).or_insert(0) += 1;
+        }
+        for pl in self.plots.values() {
+            for job in &pl.jobs {
+                *gap_building_counts.entry(job.building_type.clone()).or_insert(0) += 1;
+            }
+        }
+
+        let mut ask_qty_by_item: HashMap<ItemId, u32> = HashMap::new();
+        let mut bid_qty_by_item: HashMap<ItemId, u32> = HashMap::new();
+        for st in self.stations.values() {
+            for (iid, asks) in &st.asks {
+                let sum: u32 = asks.iter().map(|o| o.qty).sum();
+                if sum > 0 {
+                    *ask_qty_by_item.entry(iid.clone()).or_insert(0) += sum;
+                }
+            }
+            for (iid, bids) in &st.bids {
+                let sum: u32 = bids.iter().map(|o| o.qty).sum();
+                if sum > 0 {
+                    *bid_qty_by_item.entry(iid.clone()).or_insert(0) += sum;
+                }
+            }
+        }
+
+        let mut city_demand_by_item: HashMap<ItemId, u32> = HashMap::new();
+        for (_, _, pv) in &planet_templates {
+            for (iid, &qty) in &pv.demands {
+                *city_demand_by_item.entry(iid.clone()).or_insert(0) += qty;
+            }
+        }
+
+        let mut producer_count_by_item: HashMap<ItemId, u32> = HashMap::new();
+        let mut available_items: std::collections::HashSet<ItemId> = ask_qty_by_item.keys().cloned().collect();
+        for (bt, &cnt) in &gap_building_counts {
+            if cnt == 0 {
+                continue;
+            }
+            if let Some(rids) = self.catalog.recipes_by_building.get(bt) {
+                for rid in rids {
+                    if let Some(r) = self.catalog.recipes.get(rid) {
+                        if r.enabled {
+                            for o in &r.outputs {
+                                *producer_count_by_item.entry(o.item.clone()).or_insert(0) += cnt;
+                                available_items.insert(o.item.clone());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut item_vacancy: HashMap<ItemId, f64> = HashMap::with_capacity(self.catalog.items.len());
+        for (iid, it) in &self.catalog.items {
+            if it.tags.iter().any(|t| t == "reserved") || it.role == crate::schema::ItemRole::Byproduct {
+                item_vacancy.insert(iid.clone(), 0.0);
+                continue;
+            }
+            let prod = producer_count_by_item.get(iid).copied().unwrap_or(0);
+            let ask = ask_qty_by_item.get(iid).copied().unwrap_or(0);
+            let demand = city_demand_by_item.get(iid).copied().unwrap_or(0)
+                + bid_qty_by_item.get(iid).copied().unwrap_or(0);
+            let score = if prod == 0 && ask == 0 {
+                if demand > 0
+                    || it.role == crate::schema::ItemRole::FactoryConsume
+                    || iid == "building_mat"
+                    || iid == "repair_kit"
+                {
+                    2.0
+                } else {
+                    1.2
+                }
+            } else if prod < 3 {
+                ((3 - prod) as f64) * 0.45 + if ask == 0 { 0.35 } else { 0.0 }
+            } else if demand > ask {
+                (((demand - ask) as f64) / (ask.max(20) as f64)).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            item_vacancy.insert(iid.clone(), score);
+        }
+
+        let mut building_ready_tier: HashMap<BuildingTypeId, bool> =
+            HashMap::with_capacity(self.catalog.buildings.len());
+        for (bt, bdef) in &self.catalog.buildings {
+            if bdef.storage_bonus > 0 {
+                building_ready_tier.insert(bt.clone(), false);
+                continue;
+            }
+            let ready = self
+                .catalog
+                .recipes_by_building
+                .get(bt)
+                .is_some_and(|rids| {
+                    rids.iter().any(|rid| {
+                        self.catalog.recipes.get(rid).is_some_and(|r| {
+                            r.enabled
+                                && r.inputs.iter().all(|inp| {
+                                    self.is_byproduct_item(&inp.item)
+                                        || available_items.contains(&inp.item)
+                                })
+                        })
+                    })
+                });
+            building_ready_tier.insert(bt.clone(), ready);
+        }
+
+        let supply_gap = Arc::new(SupplyGapSummary {
+            building_counts: gap_building_counts,
+            item_vacancy,
+            building_ready_tier,
+        });
+
         SharedSnapshot {
             quotes: Arc::new(quotes),
             depths: Arc::new(depths),
@@ -4090,6 +4206,7 @@ impl World {
             empty_depths: Arc::new(HashMap::new()),
             empty_orders: Arc::new(Vec::new()),
             empty_companies: Arc::new(Vec::new()),
+            supply_gap,
         }
     }
 
@@ -4466,6 +4583,7 @@ impl World {
             routes: Arc::clone(&shared.routes),
             public_tiles: Arc::clone(&shared.public_tiles_by_planet),
             public_companies,
+            supply_gap: Arc::clone(&shared.supply_gap),
         })
     }
 

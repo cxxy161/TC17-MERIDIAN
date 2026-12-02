@@ -262,6 +262,16 @@ pub struct PublicCompanyDetail {
     pub open_orders: Vec<Order>,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SupplyGapSummary {
+    /// Total built + under-construction count per building type across the world.
+    pub building_counts: HashMap<BuildingTypeId, u32>,
+    /// Global vacancy/scarcity score per item (0.0..=2.0).
+    pub item_vacancy: HashMap<ItemId, f64>,
+    /// Whether at least one enabled recipe of this building has all non-byproduct inputs produced or on market.
+    pub building_ready_tier: HashMap<BuildingTypeId, bool>,
+}
+
 #[derive(Debug, Clone)]
 pub struct SharedSnapshot {
     pub quotes: Arc<HashMap<StationId, HashMap<ItemId, MarketQuote>>>,
@@ -279,6 +289,7 @@ pub struct SharedSnapshot {
     pub empty_depths: Arc<HashMap<StationId, HashMap<ItemId, (Vec<DepthLevel>, Vec<DepthLevel>)>>>,
     pub empty_orders: Arc<Vec<Order>>,
     pub empty_companies: Arc<Vec<PublicCompanySummary>>,
+    pub supply_gap: Arc<SupplyGapSummary>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -303,6 +314,8 @@ pub struct WorldSnapshot {
     pub public_tiles: Arc<HashMap<PlanetId, Vec<PublicLandTileView>>>,
     #[serde(default, skip_serializing, with = "arc_serde")]
     pub public_companies: Arc<Vec<PublicCompanySummary>>,
+    #[serde(default, skip_serializing, with = "arc_serde")]
+    pub supply_gap: Arc<SupplyGapSummary>,
 }
 
 impl WorldSnapshot {

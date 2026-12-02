@@ -898,7 +898,7 @@ export const AdminPanel: React.FC<PaneProps> = () => {
                 <span className="text-[10px] text-slate-400">Tick 间隔(ms):</span>
                 <input
                   type="number"
-                  min={50}
+                  min={0}
                   max={60000}
                   value={tickMsInput}
                   onChange={(e) => setTickMsInput(e.target.value)}
@@ -909,6 +909,18 @@ export const AdminPanel: React.FC<PaneProps> = () => {
                   className="pill-btn text-[10px]"
                 >
                   应用速度
+                </button>
+                <button
+                  onClick={() => {
+                    setTickMsInput('0');
+                    void api.simControl('speed', 0).then(() => {
+                      setActionMsg('已切换为全速模式 (0ms)');
+                      void load(true);
+                    });
+                  }}
+                  className="pill-btn text-[10px] text-sky-300 border-sky-500/40"
+                >
+                  全速(0ms)
                 </button>
               </div>
               <div className="ml-auto">
