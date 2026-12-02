@@ -130,15 +130,15 @@ pub fn run_fleet_tasks(
             continue;
         };
 
-        // 2. Fuel Tank Refuel: keep ships topped up whenever fuel is on-site or at orbital station.
-        let (fuel_have_local, fuel_have_orbital) = match ctx.fuel_item {
+        // 2. Fuel Tank Refuel: keep ships topped up whenever fuel is on-site or in local planet<->station pool.
+        let (fuel_have_local, fuel_have_paired, paired_node) = match ctx.fuel_item {
             Some(fit) => {
                 let local = src_store
                     .get(fit)
                     .copied()
                     .map(|r| avail_at_loc(fit, r, loc_used_this_tick))
                     .unwrap_or(0);
-                let orbital = if !loc_is_st {
+                if !loc_is_st {
                     let orb_sid = ctx
                         .snap
                         .planets
@@ -154,39 +154,47 @@ pub fn run_fleet_tasks(
                         .copied()
                         .unwrap_or(0);
                     let used_orb = loc_used_this_tick
-                        .get(&(orb_sid, fit.to_string()))
+                        .get(&(orb_sid.clone(), fit.to_string()))
                         .copied()
                         .unwrap_or(0);
-                    raw_orb.saturating_sub(used_orb)
+                    (local, raw_orb.saturating_sub(used_orb), Some(orb_sid))
+                } else if let Some(pid) = ship.location.strip_prefix("ST:").filter(|pid| ctx.snap.planets.contains_key(*pid)) {
+                    let raw_g = ctx
+                        .snap
+                        .planets
+                        .get(pid)
+                        .and_then(|p| p.ground_store.get(fit))
+                        .copied()
+                        .unwrap_or(0);
+                    let used_g = loc_used_this_tick
+                        .get(&(pid.to_string(), fit.to_string()))
+                        .copied()
+                        .unwrap_or(0);
+                    (local, raw_g.saturating_sub(used_g), Some(pid.to_string()))
                 } else {
-                    0
-                };
-                (local, orbital)
+                    (local, 0, None)
+                }
             }
-            None => (u32::MAX, 0),
+            None => (u32::MAX, 0, None),
         };
-        let fuel_have = fuel_have_local.saturating_add(fuel_have_orbital);
+        let fuel_have = fuel_have_local.saturating_add(fuel_have_paired);
         if ship.fuel < ship.fuel_capacity && fuel_have > 0 {
             let need = ship.fuel_capacity.saturating_sub(ship.fuel).min(fuel_have);
             if need > 0 {
                 if let Some(fit) = ctx.fuel_item {
                     let take_local = fuel_have_local.min(need);
-                    let take_orb = need - take_local;
+                    let take_paired = need - take_local;
                     if take_local > 0 {
                         *loc_used_this_tick
                             .entry((ship.location.clone(), fit.to_string()))
                             .or_insert(0) += take_local;
                     }
-                    if take_orb > 0 {
-                        let orb_sid = ctx
-                            .snap
-                            .planets
-                            .get(&ship.location)
-                            .map(|p| p.station_id.clone())
-                            .unwrap_or_else(|| format!("ST:{}", ship.location));
-                        *loc_used_this_tick
-                            .entry((orb_sid, fit.to_string()))
-                            .or_insert(0) += take_orb;
+                    if take_paired > 0 {
+                        if let Some(pnode) = paired_node {
+                            *loc_used_this_tick
+                                .entry((pnode, fit.to_string()))
+                                .or_insert(0) += take_paired;
+                        }
                     }
                 }
                 ship_tasks.insert(
@@ -214,6 +222,85 @@ pub fn run_fleet_tasks(
             }
         };
 
+        // Algorithmic anti-stranding invariant for ALL moves:
+        // Never move to `dest` unless `dest` has local/paired fuel OR ship retains enough fuel to reach a fueled node.
+        let node_fuel_pool = |node: &str| -> u32 {
+            let Some(fit) = ctx.fuel_item else {
+                return u32::MAX;
+            };
+            if let Some(pid) = node.strip_prefix("ST:") {
+                let st_f = ctx
+                    .snap
+                    .company
+                    .station_stores
+                    .get(node)
+                    .and_then(|m| m.get(fit))
+                    .copied()
+                    .unwrap_or(0);
+                let g_f = ctx
+                    .snap
+                    .planets
+                    .get(pid)
+                    .and_then(|p| p.ground_store.get(fit))
+                    .copied()
+                    .unwrap_or(0);
+                st_f.saturating_add(g_f)
+            } else {
+                let g_f = ctx
+                    .snap
+                    .planets
+                    .get(node)
+                    .and_then(|p| p.ground_store.get(fit))
+                    .copied()
+                    .unwrap_or(0);
+                let sid = ctx
+                    .snap
+                    .planets
+                    .get(node)
+                    .map(|p| p.station_id.as_str())
+                    .unwrap_or(ctx.home_sid);
+                let st_f = ctx
+                    .snap
+                    .company
+                    .station_stores
+                    .get(sid)
+                    .and_then(|m| m.get(fit))
+                    .copied()
+                    .unwrap_or(0);
+                g_f.saturating_add(st_f)
+            }
+        };
+        let min_escape_fuel_from = |dest: &str| -> u32 {
+            if ctx.fuel_item.is_none() || node_fuel_pool(dest) >= ship.size.launch_fuel().max(2) {
+                return 0;
+            }
+            let mut min_ret: Option<u32> = None;
+            for safe in &candidate_nodes {
+                if safe == dest || node_fuel_pool(safe) == 0 {
+                    continue;
+                }
+                if let Some((_, bf)) = ctx.snap.route_cost(dest, safe) {
+                    let req = adj_fuel_req(bf, dest, safe);
+                    min_ret = Some(min_ret.map_or(req, |cur| cur.min(req)));
+                }
+            }
+            if let Some(r) = min_ret {
+                return r;
+            }
+            if dest != ctx.home_sid {
+                if let Some((_, bf)) = ctx.snap.route_cost(dest, ctx.home_sid) {
+                    return adj_fuel_req(bf, dest, ctx.home_sid);
+                }
+            }
+            if !dest.starts_with("ST:") {
+                let orb = format!("ST:{dest}");
+                if let Some((_, bf)) = ctx.snap.route_cost(dest, &orb) {
+                    return adj_fuel_req(bf, dest, &orb);
+                }
+            }
+            2
+        };
+
         // Emergency shuttle when durability < 10.0 and parts exist at home planet/station.
         if ship.durability < 10.0 {
             let mut repair_dest: Option<(&str, u32)> = None;
@@ -236,14 +323,16 @@ pub fn run_fleet_tasks(
                 if ship.location != ctx.home_pid && home_g_rep >= rep_need {
                     if let Some((_, bf)) = ctx.snap.route_cost(&ship.location, ctx.home_pid) {
                         let f = adj_fuel_req(bf, &ship.location, ctx.home_pid);
-                        if ship.fuel >= f {
+                        let esc = min_escape_fuel_from(ctx.home_pid);
+                        if ship.fuel >= f + esc {
                             repair_dest = Some((ctx.home_pid, f));
                         }
                     }
                 } else if ship.location == ctx.home_pid && home_st_rep >= rep_need {
                     if let Some((_, bf)) = ctx.snap.route_cost(&ship.location, ctx.home_sid) {
                         let f = adj_fuel_req(bf, &ship.location, ctx.home_sid);
-                        if ship.fuel >= f {
+                        let esc = min_escape_fuel_from(ctx.home_sid);
+                        if ship.fuel >= f + esc {
                             repair_dest = Some((ctx.home_sid, f));
                         }
                     }
@@ -283,29 +372,8 @@ pub fn run_fleet_tasks(
             };
             let fuel_req = adj_fuel_req(base_fuel_req, &ship.location, dest);
             let dst_is_st = dest.starts_with("ST:");
-            let home_land_f = if ship.location == ctx.home_sid && dest == ctx.home_hub {
-                ctx.snap
-                    .route_cost(ctx.home_sid, ctx.home_pid)
-                    .map(|r| adj_fuel_req(r.1, ctx.home_sid, ctx.home_pid))
-                    .unwrap_or(2)
-            } else if !dst_is_st {
-                // Never land on a planet without enough fuel to launch back to orbit (unless ground already has fuel)
-                let launch_f = adj_fuel_req(base_fuel_req, dest, &ship.location);
-                let dst_g_fuel = ctx
-                    .fuel_item
-                    .and_then(|fi| {
-                        ctx.snap
-                            .planets
-                            .get(dest.as_str())
-                            .and_then(|p| p.ground_store.get(fi))
-                            .copied()
-                    })
-                    .unwrap_or(0);
-                if dst_g_fuel >= launch_f { 0 } else { launch_f }
-            } else {
-                0
-            };
-            if ship.fuel < fuel_req + home_land_f {
+            let escape_f = min_escape_fuel_from(dest);
+            if ship.fuel < fuel_req + escape_f {
                 continue;
             }
             let dst_sid = if dst_is_st {

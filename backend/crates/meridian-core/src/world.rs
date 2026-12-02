@@ -3000,22 +3000,40 @@ impl World {
                 }
                 let need = amount.map(|a| a.min(room)).unwrap_or(room);
                 let loc = comp.ships[idx].location.clone();
-                let orbital_sid = if loc.starts_with("ST:") {
-                    None
+                let (orbital_sid, surface_pid) = if let Some(pid) = loc.strip_prefix("ST:") {
+                    let has_planet = self.planets.contains_key(pid);
+                    (None, if has_planet { Some(pid.to_string()) } else { None })
                 } else {
-                    Some(
-                        self.planets
-                            .get(&loc)
-                            .map(|p| p.station_id.clone())
-                            .unwrap_or_else(|| format!("ST:{loc}")),
+                    (
+                        Some(
+                            self.planets
+                                .get(&loc)
+                                .map(|p| p.station_id.clone())
+                                .unwrap_or_else(|| format!("ST:{loc}")),
+                        ),
+                        None,
                     )
                 };
                 let comp = self.companies.get_mut(company_id).unwrap();
                 if loc.starts_with("ST:") {
-                    if comp.station_qty(&loc, &fuel_item) < need {
+                    let st_have = comp.station_qty(&loc, &fuel_item);
+                    let g_have = surface_pid
+                        .as_deref()
+                        .map(|pid| comp.ground_qty(pid, &fuel_item))
+                        .unwrap_or(0);
+                    if st_have + g_have < need {
                         return Err((ERR_NOT_ENOUGH_RESOURCES, "insufficient fuel at station"));
                     }
-                    comp.add_station_qty(&loc, &fuel_item, -(need as i64));
+                    let take_st = st_have.min(need);
+                    let take_g = need - take_st;
+                    if take_st > 0 {
+                        comp.add_station_qty(&loc, &fuel_item, -(take_st as i64));
+                    }
+                    if take_g > 0 {
+                        if let Some(pid) = surface_pid.as_deref() {
+                            comp.add_ground_qty(pid, &fuel_item, -(take_g as i64));
+                        }
+                    }
                 } else {
                     let g_have = comp.ground_qty(&loc, &fuel_item);
                     let sid = orbital_sid.as_deref().unwrap_or("");
