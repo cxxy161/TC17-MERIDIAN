@@ -2414,6 +2414,15 @@ pub fn decide_npc_intents_with_memory(
                     };
 
                     match (best_immediate, best_planned) {
+                        (Some((imm_bt, imm_s)), Some((plan_bt, plan_s)))
+                            if plan_bt != imm_bt && plan_s > imm_s + 0.5 =>
+                        {
+                            mem.planned_build = Some(PlannedBuild {
+                                plot_id: target_plot.id,
+                                building_type: plan_bt,
+                                started_tick: snap.tick,
+                            });
+                        }
                         (Some((imm_bt, _)), _) => {
                             intents.push(Intent::BuildFacility {
                                 plot_id: target_plot.id,
@@ -2431,9 +2440,8 @@ pub fn decide_npc_intents_with_memory(
                     }
                 }
             } else if snap.company.plots.len() < 5
-                && exp_score > 0.55
-                && avg_margin > 0.05
                 && cash_f > min_exp_cash
+                && (exp_score > 0.55 && avg_margin > 0.05 || cash_f > safety_cash_floor * 2.5)
             {
                 if let Some(p_view) = snap.planets.get(home_pid) {
                     let prim_price = p_view.primary_land_price;
@@ -2762,8 +2770,8 @@ where
                 .map(|o| snap.supply_gap.item_vacancy.get(&o.item).copied().unwrap_or(0.0))
                 .fold(0.0f64, f64::max);
 
-            let crowding_factor = 1.0 / (1.0 + global_bt_cnt as f64 * 0.15);
-            let vacancy_bonus = max_out_vacancy * crowding_factor * (if is_ready { 1.5 } else { 0.25 });
+            let crowding_factor = 1.0 / (1.0 + global_bt_cnt as f64 * 0.25);
+            let vacancy_bonus = max_out_vacancy * crowding_factor * (if is_ready { 3.5 } else { 0.4 });
             let bt_hash = bt.bytes().fold(0u64, |a, b| a.wrapping_mul(31).wrapping_add(b as u64));
             let diversity_jitter = (((comp_hash ^ bt_hash) % 17) as f64) * 0.015 * crowding_factor;
             let total_score = best_rec_margin + vacancy_bonus + diversity_jitter;
