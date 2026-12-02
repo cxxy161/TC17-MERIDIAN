@@ -1244,7 +1244,7 @@ pub fn decide_npc_intents_with_memory(
                 let ground_room_ok = snap
                     .planets
                     .get(&bld.planet_id)
-                    .is_none_or(|pv| pv.ground_storage_used + out.qty * 4 < pv.ground_storage_capacity);
+                    .is_none_or(|pv| pv.ground_storage_used + out.qty <= pv.ground_storage_capacity);
 
                 let is_essential = catalog
                     .items
@@ -1304,7 +1304,7 @@ pub fn decide_npc_intents_with_memory(
                 score -= 2.5;
             }
             if unreachable_missing > 0 {
-                score -= 4.0 * (unreachable_missing as f64);
+                score -= 8.0 * (unreachable_missing as f64);
             }
             if reachable_missing > 0 {
                 score -= 0.35 * (reachable_missing as f64);
@@ -2580,7 +2580,14 @@ where
         .filter(|bt| {
             let bdef = &catalog.buildings[*bt];
             if bdef.storage_bonus > 0 {
-                return false;
+                // Allow building a warehouse when ground storage on this planet is >= 80% full
+                let need_storage = snap.planets.get(&target_plot.planet_id).is_some_and(|pv| {
+                    pv.ground_storage_capacity > 0
+                        && pv.ground_storage_used * 10 >= pv.ground_storage_capacity * 8
+                });
+                if !need_storage {
+                    return false;
+                }
             }
             let slots_ok =
                 target_plot.used_slots.saturating_sub(freed_slots) + bdef.slots_used <= target_plot.capacity;
@@ -2618,6 +2625,17 @@ where
             slots_ok && mod_val > 0.0 && has_mats
         })
         .filter_map(|bt| {
+            let bdef = &catalog.buildings[bt];
+            if bdef.storage_bonus > 0 {
+                let util = snap
+                    .planets
+                    .get(&target_plot.planet_id)
+                    .map(|pv| {
+                        pv.ground_storage_used as f64 / pv.ground_storage_capacity.max(1) as f64
+                    })
+                    .unwrap_or(0.0);
+                return Some(((*bt).clone(), (util - 0.65).max(0.0) * 3.0));
+            }
             let eff = target_plot.building_mods.get(bt).copied().unwrap_or(1.0);
             let target_planet = snap.planets.get(&target_plot.planet_id);
             let own_bt_cnt = snap
