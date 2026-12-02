@@ -547,7 +547,7 @@ export const GAME_ENTRIES: DocEntry[] = [
         kind: 'example',
         caption: '动态遍历某建筑类型的所有可用配方并计算毛利',
         code: `module.exports.loop = function () {
-  const smelterRecipes = Game.catalog.recipesByBuilding.mine_smelter || [];
+  const smelterRecipes = Game.catalog.recipesByBuilding.mining_t1 || [];
   for (const rid of smelterRecipes) {
     const r = Game.catalog.recipes[rid];
     console.log(rid, r.name, '周期:', r.cycleTicks, '输入:', r.inputs, '输出:', r.outputs);
@@ -848,7 +848,7 @@ export const GAME_ENTRIES: DocEntry[] = [
   if (!tiles) return;
   const best = tiles
     .filter((t) => t.status === 'unclaimed' && t.capacity >= 4)
-    .sort((a, b) => (b.buildingMods.mine_smelter || 0) - (a.buildingMods.mine_smelter || 0))[0];
+    .sort((a, b) => (b.buildingMods.mining_t1 || 0) - (a.buildingMods.mining_t1 || 0))[0];
   if (best) {
     console.log('推荐空地 slotId:', best.slotId, '地形:', best.terrainName, '价格:', best.price);
   }
@@ -1130,7 +1130,7 @@ export const GAME_ENTRIES: DocEntry[] = [
         kind: 'example',
         caption: '分析枢纽站钢材最低卖单挂出方的公司产能',
         code: `module.exports.loop = function () {
-  const orders = Game.market.getAllOrders({ stationId: 'ST:HUB', resourceType: RESOURCE_STEEL, type: ORDER_SELL });
+  const orders = Game.market.getAllOrders({ stationId: 'ST:HUB', resourceType: RESOURCE_SMELTED_METAL, type: ORDER_SELL });
   if (orders.length === 0) return;
   const info = Game.map.getCompany(orders[0].ownerId);
   if (info) {

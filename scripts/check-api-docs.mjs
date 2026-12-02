@@ -147,6 +147,7 @@ const expected = new Map([
   ['dispatch_ship', 'Ship.dispatch'],
   ['refuel_ship', 'Ship.refuel'],
   ['repair_ship', 'Ship.repair'],
+  ['repair_building', 'Building.repair'],
   ['deploy_ship', 'Game.deployShip'],
   ['pack_ship', 'Ship.pack'],
   ['create_order', 'Game.market.createOrder'],

@@ -439,6 +439,7 @@
         gravity: p.gravity,
         habitability: p.habitability,
         wasteBacklog: p.wasteBacklog,
+        byproducts: Object.freeze(Object.assign(Object.create(null), p.byproducts || {})),
         primaryLandPrice: p.primaryLandPrice,
         bankRatePct: p.bankRatePct,
         groundStorageUsed: p.groundStorageUsed || 0,
@@ -486,9 +487,11 @@
       const bObj = Object.freeze({
         id: b.id,
         type: b.type,
+        tier: b.tier,
         plotId: b.plotId,
         planetId: b.planetId,
         efficiency: b.efficiency,
+        durability: b.durability,
         recipeId: b.recipeId,
         active: b.active,
         progress: b.progress,
@@ -500,6 +503,9 @@
         setActive(active) {
           if (typeof active !== "boolean") return CONSTANTS.ERR_INVALID_ARGS;
           return global.__meridian_set_active(b.id, active);
+        },
+        repair() {
+          return global.__meridian_repair_building(b.id);
         },
         demolish() {
           return global.__meridian_demolish_facility(b.plotId, b.id);

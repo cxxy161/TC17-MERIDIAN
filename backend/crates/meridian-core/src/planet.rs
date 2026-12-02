@@ -53,6 +53,10 @@ impl PlanetBank {
     }
 }
 
+fn default_full_durability() -> f64 {
+    100.0
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BuildingInstance {
     pub id: BuildingId,
@@ -68,6 +72,8 @@ pub struct BuildingInstance {
     pub standby_ticks: u32,
     #[serde(default)]
     pub idle_ticks: u32,
+    #[serde(default = "default_full_durability")]
+    pub durability: f64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -183,6 +189,8 @@ pub struct Planet {
     pub treasury: Money,
     pub civic_output_per_capita: f64,
     pub waste_backlog: u32,
+    #[serde(default)]
+    pub byproduct_backlog: HashMap<ItemId, u32>,
     pub bank: PlanetBank,
 
     /// Pre-generated planetary surface tiles (cities + all developable positions).
@@ -464,16 +472,29 @@ impl Planet {
             0.85
         };
         let env_mult = 1.0 + (1.0 - hab).max(0.0) * 0.35;
-        for it in catalog.items.values() {
-            if it.wealth_tier <= self.wealth_tier && it.base_demand_per_1k > 0.0 {
-                let mut qty = ((self.population / 1000.0) * it.base_demand_per_1k * env_mult)
-                    .round() as u32;
-                if it.id == "disposal_cert" {
-                    // Waste accumulation boosts disposal certificate demand
-                    let extra = (self.waste_backlog / 12).min(qty.saturating_mul(2) + 4);
-                    qty = qty.saturating_add(extra);
+        if !catalog.pack.city_tiers.is_empty() {
+            for ct in &catalog.pack.city_tiers {
+                if ct.level <= self.wealth_tier {
+                    for ci in &ct.items {
+                        let qty = ((self.population / 1000.0) * ci.demand_per_1k * env_mult)
+                            .round()
+                            .max(1.0) as u32;
+                        let e = demands.entry(ci.item.clone()).or_insert(0);
+                        *e = e.saturating_add(qty);
+                    }
                 }
-                demands.insert(it.id.clone(), qty.max(1));
+            }
+        } else {
+            for it in catalog.items.values() {
+                if it.wealth_tier <= self.wealth_tier && it.base_demand_per_1k > 0.0 {
+                    let mut qty = ((self.population / 1000.0) * it.base_demand_per_1k * env_mult)
+                        .round() as u32;
+                    if it.id == "disposal_cert" {
+                        let extra = (self.waste_backlog / 12).min(qty.saturating_mul(2) + 4);
+                        qty = qty.saturating_add(extra);
+                    }
+                    demands.insert(it.id.clone(), qty.max(1));
+                }
             }
         }
         if self.population >= self.city_capacity * 0.82 && catalog.items.contains_key("building_mat") {
@@ -513,8 +534,24 @@ impl Planet {
             }
         }
 
-        self.waste_backlog = self.waste_backlog.saturating_add(new_waste).saturating_sub(cleared_waste);
         let avg_sat = sat_sum / w_sum.max(1.0);
+        if !catalog.pack.city_tiers.is_empty() {
+            let pop_k = (self.population / 1000.0).max(0.25);
+            for ct in &catalog.pack.city_tiers {
+                if ct.level <= self.wealth_tier {
+                    for bp in &ct.byproducts {
+                        let emit = (bp.per_1k_pop * pop_k * (0.35 + avg_sat * 0.65)).round() as u32;
+                        if emit > 0 {
+                            let e = self.byproduct_backlog.entry(bp.item.clone()).or_insert(0);
+                            *e = (*e).saturating_add(emit).min(20_000_000);
+                        }
+                    }
+                }
+            }
+            self.waste_backlog = self.byproduct_backlog.get("waste").copied().unwrap_or(0);
+        } else {
+            self.waste_backlog = self.waste_backlog.saturating_add(new_waste).saturating_sub(cleared_waste);
+        }
         self.prosperity_window.push_back(avg_sat);
         while self.prosperity_window.len() > 240 {
             self.prosperity_window.pop_front();

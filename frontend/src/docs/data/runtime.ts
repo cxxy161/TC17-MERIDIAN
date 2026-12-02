@@ -301,7 +301,7 @@ module.exports.getBestAsk = function (stationId, item) {
 const market = require('market');
 
 module.exports.loop = function () {
-  const ask = market.getBestAsk('ST:P2', RESOURCE_STEEL);
+  const ask = market.getBestAsk('ST:P2', RESOURCE_SMELTED_METAL);
   if (ask !== null) {
     console.log('P2 轨道站钢材卖一价:', ask);
   }

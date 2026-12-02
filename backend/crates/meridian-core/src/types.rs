@@ -169,6 +169,9 @@ pub enum Intent {
         plot_id: PlotId,
         building_id: BuildingId,
     },
+    RepairBuilding {
+        building_id: BuildingId,
+    },
     BuyPlot {
         planet_id: PlanetId,
         slot_id: Option<SlotId>,

@@ -198,9 +198,11 @@ export interface MarketTickerRow {
 export interface BuildingView {
   id: number;
   building_type: string;
+  tier?: number;
   plot_id: number;
   planet_id: string;
   efficiency: number;
+  durability?: number;
   recipe_id: string;
   active: boolean;
   progress: number;
@@ -304,6 +306,7 @@ export interface PlanetView {
   population: number;
   gravity: number;
   waste_backlog: number;
+  byproduct_backlog?: Record<string, number>;
   primary_land_price: number | null;
   land_listings: LandListingView[];
   bank_rate_bps: number;
@@ -518,6 +521,7 @@ export type IntentPayload =
   | { BuyPlot: { planet_id: string; slot_id: number | null; listing_id: number | null } }
   | { DispatchShip: { ship_id: number; from: string; to: string; cargo: Array<[string, number]> } }
   | { RepairShip: { ship_id: number } }
+  | { RepairBuilding: { building_id: number } }
   | { RefuelShip: { ship_id: number; amount: number | null } }
   | { ListLand: { plot_id: number; price: number } }
   | { CancelLandListing: { plot_id: number } }

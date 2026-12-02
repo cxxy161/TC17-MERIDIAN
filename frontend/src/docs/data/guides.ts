@@ -179,7 +179,7 @@ export const GUIDE_ENTRIES: DocEntry[] = [
           ['恒星系（`systemId`）', '`\'S1\'`', '`Game.systems` 的键'],
           ['行星（`planetId`）', '`\'P1\'`、`\'P2\'`', '`Game.planets` 的键，也用作行星地面位置标识（与 `planet.stationId` 配套）'],
           ['空间站（`stationId`）', '`\'ST:P1\'`、`\'ST:P2\'`、`\'ST:HUB\'`', '前缀 `\'ST:\'` 对应轨道站；`\'ST:HUB\'` 为中心枢纽站，全集均在 `Game.stations`'],
-          ['物品（`resourceType`）', '`\'steel\'`、`\'building_mat\'`', '小写下划线 ID；同时注入全局常量如 `RESOURCE_STEEL`'],
+          ['物品（`resourceType`）', '`\'steel\'`、`\'building_mat\'`', '小写下划线 ID；同时注入全局常量如 `RESOURCE_SMELTED_METAL`'],
           ['地块 / 建筑 / 工地 / 飞船 / 订单', '`\'42\'`', '十进制数字字符串，可直接传入 `Game.getObjectById(id)`（订单除外）'],
           ['行星地面网格点（`slotId`）', '`1`、`2`、`3`', '数字型永久坐标，用于 `PublicLandPlot.slotId` 与 `Game.map.buyPlot`'],
         ],

@@ -43,12 +43,23 @@ pub struct SiteView {
     pub ticks_remaining: u64,
 }
 
+fn default_tier_one() -> u8 {
+    1
+}
+fn default_full_durability() -> f64 {
+    100.0
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BuildingView {
     pub id: BuildingId,
     pub building_type: BuildingTypeId,
     pub plot_id: PlotId,
     pub planet_id: PlanetId,
+    #[serde(default = "default_tier_one")]
+    pub tier: u8,
+    #[serde(default = "default_full_durability")]
+    pub durability: f64,
     pub efficiency: f64,
     pub recipe_id: RecipeId,
     pub active: bool,
@@ -160,6 +171,8 @@ pub struct PlanetView {
     #[serde(default)]
     pub habitability: f64,
     pub waste_backlog: u32,
+    #[serde(default)]
+    pub byproduct_backlog: HashMap<ItemId, u32>,
     pub primary_land_price: Option<Money>,
     #[serde(with = "arc_serde")]
     pub land_listings: Arc<Vec<LandListingView>>,

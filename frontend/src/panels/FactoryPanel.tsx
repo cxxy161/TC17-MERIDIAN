@@ -249,10 +249,24 @@ export const FactoryPanel: React.FC<PaneProps> = ({ params, setParams, openTemp 
           />
           <span className="text-[11px] font-medium text-slate-100 truncate">
             {catalog.buildingName(b.building_type)}{' '}
+            <span className="text-[9px] mono text-amber-300/90">T{b.tier ?? 1}</span>{' '}
             <span className="text-[9px] mono text-slate-500">#{b.id}</span>
           </span>
           <span className="text-[9px] mono text-slate-500 truncate">
             地块 #{plot.id} · {plot.terrain_name}
+            {(b.tier ?? 1) >= 3 && (
+              <span
+                className={`ml-1.5 ${
+                  (b.durability ?? 100) <= 0
+                    ? 'text-rose-400 font-semibold'
+                    : (b.durability ?? 100) < 50
+                      ? 'text-amber-300'
+                      : 'text-slate-400'
+                }`}
+              >
+                · 耐久 {(b.durability ?? 100).toFixed(0)}%
+              </span>
+            )}
           </span>
           <div className="ml-auto flex items-center gap-1.5 shrink-0">
             {writable ? (
@@ -277,6 +291,18 @@ export const FactoryPanel: React.FC<PaneProps> = ({ params, setParams, openTemp 
                 >
                   {b.active ? '运行中' : '已待机'}
                 </button>
+                {(b.tier ?? 1) >= 3 && (b.durability ?? 100) < 99.9 && (
+                  <button
+                    onClick={() => void sendIntent({ RepairBuilding: { building_id: b.id } })}
+                    className={`pill-btn py-0 text-[10px] ${
+                      (b.durability ?? 100) <= 0
+                        ? 'text-amber-300 border-amber-400/60 bg-amber-500/15'
+                        : 'text-sky-300 border-sky-500/40'
+                    }`}
+                  >
+                    维修
+                  </button>
+                )}
                 {confirmDemolishId === b.id ? (
                   <span className="ml-2 flex items-center gap-1 shrink-0">
                     <button

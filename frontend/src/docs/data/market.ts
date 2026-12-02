@@ -168,7 +168,7 @@ export const MARKET_ENTRIES: DocEntry[] = [
         kind: 'example',
         caption: '读取枢纽站钢材买卖价差',
         code: `module.exports.loop = function () {
-  const q = Game.market.quote('ST:HUB', RESOURCE_STEEL);
+  const q = Game.market.quote('ST:HUB', RESOURCE_SMELTED_METAL);
   if (q && q.bestBid !== null && q.bestAsk !== null) {
     console.log('买一:', q.bestBid, '卖一:', q.bestAsk, '卖单数:', q.asks.length);
     const topAsk = q.asks[0];
@@ -223,7 +223,7 @@ export const MARKET_ENTRIES: DocEntry[] = [
         kind: 'example',
         caption: '估算连续吃进 30 单位钢材的加权平均成交价',
         code: `module.exports.loop = function () {
-  const book = Game.market.depth('ST:HUB', RESOURCE_STEEL, 5);
+  const book = Game.market.depth('ST:HUB', RESOURCE_SMELTED_METAL, 5);
   let need = 30;
   let cost = 0;
   for (const level of book.asks) {
@@ -272,7 +272,7 @@ export const MARKET_ENTRIES: DocEntry[] = [
         rows: [
           { name: 'filter', type: 'object', required: 'optional', desc: '可选筛选与分页参数；省略时默认最多返回前 `200` 条活跃订单' },
           { name: 'filter.stationId', type: 'string', required: 'optional', desc: '按站点过滤，如 `\'ST:HUB\'`、`\'ST:P2\'`' },
-          { name: 'filter.resourceType', type: 'string', required: 'optional', desc: '按物品过滤，如 `RESOURCE_STEEL`' },
+          { name: 'filter.resourceType', type: 'string', required: 'optional', desc: '按物品过滤，如 `RESOURCE_SMELTED_METAL`' },
           { name: 'filter.type', type: '\'buy\' | \'sell\'', required: 'optional', desc: '按买卖方向过滤（`ORDER_BUY` / `ORDER_SELL`）' },
           { name: 'filter.offset', type: 'number', required: 'optional', desc: '分页起始下标，默认 `0`' },
           { name: 'filter.limit', type: 'number', required: 'optional', desc: '本页最多返回条数，默认 `200`，上限 `1000`' },
@@ -288,7 +288,7 @@ export const MARKET_ENTRIES: DocEntry[] = [
         caption: '找到枢纽站价格最低的竞争对手钢材卖单并吃单',
         code: `module.exports.loop = function () {
   const asks = Game.market
-    .getAllOrders({ stationId: 'ST:HUB', resourceType: RESOURCE_STEEL, type: ORDER_SELL, limit: 100 })
+    .getAllOrders({ stationId: 'ST:HUB', resourceType: RESOURCE_SMELTED_METAL, type: ORDER_SELL, limit: 100 })
     .filter((o) => o.ownerId !== Game.company.id)
     .sort((a, b) => a.price - b.price || a.created - b.created);
 
@@ -418,14 +418,14 @@ export const MARKET_ENTRIES: DocEntry[] = [
         kind: 'example',
         caption: '在枢纽站以略高于买一价的价格挂单采购钢材',
         code: `module.exports.loop = function () {
-  const q = Game.market.quote('ST:HUB', RESOURCE_STEEL);
+  const q = Game.market.quote('ST:HUB', RESOURCE_SMELTED_METAL);
   if (!q) return;
   const price = Math.round((q.bestBid ? q.bestBid + 0.05 : q.lastPrice * 0.98) * MONEY_SCALE) / MONEY_SCALE;
   const qty = 20;
   if (Game.company.cash >= price * qty) {
     const rc = Game.market.createOrder({
       type: ORDER_BUY,
-      resourceType: RESOURCE_STEEL,
+      resourceType: RESOURCE_SMELTED_METAL,
       price,
       totalAmount: qty,
       stationId: 'ST:HUB',

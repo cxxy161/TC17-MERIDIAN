@@ -996,7 +996,11 @@ pub fn decide_npc_intents_with_memory(
                     continue;
                 }
                 let reachable = r.inputs.iter().all(|inp| {
-                    if inp.item == "waste" {
+                    if catalog
+                        .items
+                        .get(&inp.item)
+                        .is_some_and(|it| it.role == meridian_core::schema::ItemRole::Byproduct)
+                    {
                         return true;
                     }
                     let is_inst = catalog.is_instant_item(&inp.item);
@@ -1121,12 +1125,19 @@ pub fn decide_npc_intents_with_memory(
                     _ => mkt_in,
                 };
                 in_cost += inp.qty as f64 * unit_in;
-                if inp.item == "waste" {
-                    let own_w = p_ground.and_then(|g| g.get("waste")).copied().unwrap_or(0);
+                if catalog
+                    .items
+                    .get(&inp.item)
+                    .is_some_and(|it| it.role == meridian_core::schema::ItemRole::Byproduct)
+                {
+                    let own_w = p_ground.and_then(|g| g.get(&inp.item)).copied().unwrap_or(0);
                     let city_w = snap
                         .planets
                         .get(&bld.planet_id)
-                        .map(|p| p.waste_backlog)
+                        .map(|p| {
+                            let b = p.byproduct_backlog.get(&inp.item).copied().unwrap_or(0);
+                            if inp.item == "waste" { b.max(p.waste_backlog) } else { b }
+                        })
                         .unwrap_or(0);
                     if own_w + city_w < inp.qty {
                         unreachable_missing += 1;
@@ -1343,16 +1354,41 @@ pub fn decide_npc_intents_with_memory(
             }
         }
 
+        // Auto-repair T3+ factories ONLY when durability hits 0
+        if bld.tier >= 3 && bld.durability <= 0.0 {
+            if let Some(ref repair_item) = catalog.repair_item {
+                let need = ((bld.tier.saturating_sub(2)) as u32).max(1) * 2;
+                let have_rep = snap
+                    .planets
+                    .get(&bld.planet_id)
+                    .and_then(|p| p.ground_store.get(repair_item))
+                    .copied()
+                    .unwrap_or(0);
+                if have_rep >= need {
+                    intents.push(Intent::RepairBuilding { building_id: bld.id });
+                }
+            }
+        }
+
+        let min_loss_ticks = (bld.cycle_ticks.max(10) * 6).max(96);
+        let zombie_ticks = (bld.cycle_ticks.max(10) * 18).max(420);
+
         // Consider demolishing chronically unprofitable/glutted facility to switch industries
         if demolish_candidate.is_none()
-            && loss_count >= 96
+            && loss_count >= min_loss_ticks
             && !active_site_plots.contains(&bld.plot_id)
             && snap.company.buildings.len() >= 2
             && cash_f > 90.0 * cpi
         {
-            let keep_critical = (bld.building_type == "power_water_station"
-                && building_counts_by_type.get("power_water_station").copied().unwrap_or(0) <= 1)
-                || (company_fuel < 12 && bld.building_type == "power_water_station");
+            let is_power_gen = catalog
+                .buildings
+                .get(&bld.building_type)
+                .is_some_and(|bd| bd.tags.iter().any(|t| t == "power"))
+                || bld.building_type == "power_t2"
+                || bld.building_type == "power_water_station";
+            let keep_critical = (is_power_gen
+                && building_counts_by_type.get(bld.building_type.as_str()).copied().unwrap_or(0) <= 1)
+                || (company_fuel < 12 && is_power_gen);
             if !keep_critical {
                 if let Some(plot_v) = snap.company.plots.iter().find(|p| p.id == bld.plot_id) {
                     let salvage_mats = catalog
@@ -1387,7 +1423,7 @@ pub fn decide_npc_intents_with_memory(
                         if alt_margin >= 0.22 && alt_margin > best_margin + 0.25 {
                             demolish_candidate = Some((bld.plot_id, bld.id));
                         }
-                    } else if loss_count >= 420 {
+                    } else if loss_count >= zombie_ticks {
                         // Chronic zombie facility (>420t stalled/unprofitable): salvage 50% mats & free slot,
                         // unless its chosen recipe outputs a good with active city demand on this planet.
                         let serves_city_demand = catalog
@@ -2420,11 +2456,7 @@ where
         })
         .filter_map(|bt| {
             let eff = target_plot.building_mods.get(bt).copied().unwrap_or(1.0);
-            let city_waste = snap
-                .planets
-                .get(&target_plot.planet_id)
-                .map(|p| p.waste_backlog)
-                .unwrap_or(0);
+            let target_planet = snap.planets.get(&target_plot.planet_id);
             let own_bt_cnt = snap
                 .company
                 .buildings
@@ -2440,10 +2472,22 @@ where
                 .filter(|r| r.enabled)
                 .map(|r| {
                     let mut waste_req = 0u32;
+                    let mut waste_avail = 0u32;
                     let runnable = r.inputs.iter().all(|inp| {
-                        if inp.item == "waste" {
+                        if catalog
+                            .items
+                            .get(&inp.item)
+                            .is_some_and(|it| it.role == meridian_core::schema::ItemRole::Byproduct)
+                        {
+                            let avail = target_planet
+                                .map(|p| {
+                                    let b = p.byproduct_backlog.get(&inp.item).copied().unwrap_or(0);
+                                    if inp.item == "waste" { b.max(p.waste_backlog) } else { b }
+                                })
+                                .unwrap_or(0);
                             waste_req += inp.qty;
-                            city_waste >= inp.qty.saturating_mul(3).saturating_mul(own_bt_cnt + 1)
+                            waste_avail = waste_avail.saturating_add(avail);
+                            avail >= inp.qty.saturating_mul(3).saturating_mul(own_bt_cnt + 1)
                         } else {
                             p_ground.and_then(|g| g.get(&inp.item)).copied().unwrap_or(0)
                                 >= inp.qty
@@ -2456,7 +2500,7 @@ where
                         }
                     });
                     let waste_util = if waste_req > 0 {
-                        (city_waste as f64 / (waste_req as f64 * 4.0 * (own_bt_cnt as f64 + 1.0)))
+                        (waste_avail as f64 / (waste_req as f64 * 4.0 * (own_bt_cnt as f64 + 1.0)))
                             .clamp(0.0, 1.0)
                     } else {
                         1.0

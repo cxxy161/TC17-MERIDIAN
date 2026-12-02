@@ -47,6 +47,7 @@ struct ShadowState {
     demolished_buildings: HashSet<BuildingId>,
     busy_ships: HashSet<ShipId>,
     repaired_ships: HashSet<ShipId>,
+    repaired_buildings: HashSet<BuildingId>,
     claimed_slots: HashSet<(String, u32)>,
     bought_listings: HashSet<ListingId>,
     bank_savings_spent: Money,
@@ -364,6 +365,7 @@ struct BootPlanet<'a> {
     gravity: f64,
     habitability: f64,
     waste_backlog: u32,
+    byproducts: &'a HashMap<String, u32>,
     primary_land_price: Option<f64>,
     bank_rate_pct: f64,
     ground_store: &'a HashMap<String, u32>,
@@ -393,9 +395,11 @@ struct BootBuilding<'a> {
     id: String,
     #[serde(rename = "type")]
     building_type: &'a str,
+    tier: u8,
     plot_id: String,
     planet_id: &'a str,
     efficiency: f64,
+    durability: f64,
     recipe_id: &'a str,
     active: bool,
     progress: u32,
@@ -1703,6 +1707,39 @@ fn install_host_bindings<'js>(
     {
         let h = Arc::clone(&host);
         globals.set(
+            "__meridian_repair_building",
+            Function::new(ctx.clone(), move |bid_str: String| -> i32 {
+                let Ok(bid) = bid_str.parse::<BuildingId>() else {
+                    return ERR_INVALID_ARGS;
+                };
+                let tick = h.tick.lock().unwrap();
+                let mut guard = h.mutable.lock().unwrap();
+                let Some(repair_item) = tick.catalog.repair_item.clone() else {
+                    return ERR_INVALID_TARGET;
+                };
+                let Some(bld) = tick.snapshot.company.buildings.iter().find(|b| b.id == bid) else {
+                    return ERR_NOT_OWNER;
+                };
+                if bld.tier < 3 || bld.durability >= 99.9 || guard.shadow.repaired_buildings.contains(&bid) {
+                    return ERR_INVALID_TARGET;
+                }
+                let need = ((bld.tier.saturating_sub(2)) as u32).max(1) * 2;
+                let have = guard.shadow.available_ground_qty(&tick.snapshot, &bld.planet_id, &repair_item);
+                if have < need {
+                    return ERR_NOT_ENOUGH_RESOURCES;
+                }
+                let code = HostState::push_intent_locked(&mut guard, Intent::RepairBuilding { building_id: bid });
+                if code == OK {
+                    guard.shadow.repaired_buildings.insert(bid);
+                    guard.shadow.spend_ground_qty(&bld.planet_id, &repair_item, need);
+                }
+                code
+            })?,
+        )?;
+    }
+    {
+        let h = Arc::clone(&host);
+        globals.set(
             "__meridian_refuel_ship",
             Function::new(ctx.clone(), move |sid_str: String, amt: i64| -> i32 {
                 let Ok(sid) = sid_str.parse::<ShipId>() else {
@@ -2493,6 +2530,7 @@ fn build_boot_json(
                 gravity: p.gravity,
                 habitability: p.habitability,
                 waste_backlog: p.waste_backlog,
+                byproducts: &p.byproduct_backlog,
                 primary_land_price: p.primary_land_price.map(from_money),
                 bank_rate_pct: p.bank_rate_bps as f64 / 100.0,
                 ground_store: &p.ground_store,
@@ -2557,9 +2595,11 @@ fn build_boot_json(
         .map(|b| BootBuilding {
             id: b.id.to_string(),
             building_type: &b.building_type,
+            tier: b.tier,
             plot_id: b.plot_id.to_string(),
             planet_id: &b.planet_id,
             efficiency: b.efficiency,
+            durability: b.durability,
             recipe_id: &b.recipe_id,
             active: b.active,
             progress: b.progress,

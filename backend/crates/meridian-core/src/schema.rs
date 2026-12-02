@@ -83,6 +83,8 @@ pub struct ItemDef {
     #[serde(default)]
     pub base_demand_per_1k: f64,
     #[serde(default)]
+    pub deployable_ship_size: Option<String>,
+    #[serde(default)]
     pub tags: Vec<String>,
 }
 
@@ -101,16 +103,23 @@ pub struct BuildingDef {
     pub id: BuildingTypeId,
     pub name: String,
     pub profession: ProfessionId,
+    #[serde(default = "default_one_u8")]
+    pub tier: u8,
     #[serde(default = "default_one")]
     pub slots_used: u32,
     pub build_ticks: u32,
     #[serde(default)]
     pub standby_power: u32,
+    #[serde(default)]
+    pub storage_bonus: u32,
     pub build_cost: Vec<ItemQty>,
     #[serde(default)]
     pub description: String,
 }
 
+fn default_one_u8() -> u8 {
+    1
+}
 fn default_one() -> u32 {
     1
 }
@@ -138,6 +147,32 @@ fn default_true() -> bool {
     true
 }
 
+fn default_one_f64() -> f64 {
+    1.0
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CityTierItem {
+    pub item: ItemId,
+    pub demand_per_1k: f64,
+    #[serde(default = "default_one_f64")]
+    pub priority: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CityByproduct {
+    pub item: ItemId,
+    pub per_1k_pop: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CityTierDef {
+    pub level: u8,
+    pub items: Vec<CityTierItem>,
+    #[serde(default)]
+    pub byproducts: Vec<CityByproduct>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProductionPack {
     pub schema_version: String,
@@ -147,6 +182,8 @@ pub struct ProductionPack {
     pub items: Vec<ItemDef>,
     pub buildings: Vec<BuildingDef>,
     pub recipes: Vec<RecipeDef>,
+    #[serde(default)]
+    pub city_tiers: Vec<CityTierDef>,
 }
 
 /// Indexed, validated production catalog loaded once at startup.
@@ -291,6 +328,25 @@ impl ProductionCatalog {
             }
         }
 
+        for ct in &pack.city_tiers {
+            for ci in &ct.items {
+                if !items.contains_key(&ci.item) {
+                    return Err(format!(
+                        "CityTier {} references unknown item '{}'",
+                        ct.level, ci.item
+                    ));
+                }
+            }
+            for bp in &ct.byproducts {
+                if !items.contains_key(&bp.item) {
+                    return Err(format!(
+                        "CityTier {} byproduct references unknown item '{}'",
+                        ct.level, bp.item
+                    ));
+                }
+            }
+        }
+
         // Deadlock reachability BFS from zero-input recipes and system byproducts
         let mut reachable: HashSet<&str> = items
             .values()
@@ -311,7 +367,7 @@ impl ProductionCatalog {
             }
         }
         for it in items.values() {
-            if !reachable.contains(it.id.as_str()) {
+            if !it.has_tag("reserved") && !reachable.contains(it.id.as_str()) {
                 return Err(format!(
                     "Deadlock: item '{}' ({}) cannot be produced from any bootstrappable chain",
                     it.name, it.id

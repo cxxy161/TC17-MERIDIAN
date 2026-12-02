@@ -188,7 +188,7 @@ const ERR_NOT_ENOUGH_CREDITS = -14;`,
   const ship = Object.values(Game.ships).find((s) => !s.isBusy);
   if (!ship) return;
 
-  const rc = ship.dispatch('ST:HUB', { [RESOURCE_STEEL]: 10 });
+  const rc = ship.dispatch('ST:HUB', { [RESOURCE_SMELTED_METAL]: 10 });
   if (rc === ERR_NOT_ENOUGH_RESOURCES) {
     console.warn('飞船出发地钢材或燃料不足:', ship.id, ship.location);
   } else if (rc === ERR_FULL) {
@@ -232,7 +232,7 @@ const ORDER_SELL: 'sell' = 'sell';`,
         code: `module.exports.loop = function () {
   const asks = Game.market.getAllOrders({
     stationId: 'ST:HUB',
-    resourceType: RESOURCE_STEEL,
+    resourceType: RESOURCE_SMELTED_METAL,
     type: ORDER_SELL,
     limit: 50,
   });
@@ -240,7 +240,7 @@ const ORDER_SELL: 'sell' = 'sell';`,
 
   Game.market.createOrder({
     type: ORDER_BUY,
-    resourceType: RESOURCE_STEEL,
+    resourceType: RESOURCE_SMELTED_METAL,
     price: 12.5,
     totalAmount: 10,
     stationId: 'ST:HUB',
@@ -340,7 +340,7 @@ const ORDER_SELL: 'sell' = 'sell';`,
     group: '常量与返回码',
     kind: '常量',
     summary: '为每个物品注入的大写全局常量，值为对应的物品 ID 字符串',
-    keywords: 'RESOURCE_ 物品常量 RESOURCE_STEEL RESOURCE_FUEL 标识符',
+    keywords: 'RESOURCE_ 物品常量 RESOURCE_SMELTED_METAL RESOURCE_FUEL 标识符',
     blocks: [
       {
         kind: 'prose',
@@ -348,7 +348,7 @@ const ORDER_SELL: 'sell' = 'sell';`,
       },
       {
         kind: 'syntax',
-        code: `const RESOURCE_STEEL: 'steel' = 'steel';
+        code: `const RESOURCE_SMELTED_METAL: 'steel' = 'steel';
 const RESOURCE_BUILDING_MAT: 'building_mat' = 'building_mat';
 // ... 其余物品依当前世界配置动态注入`,
       },
@@ -361,7 +361,7 @@ const RESOURCE_BUILDING_MAT: 'building_mat' = 'building_mat';
         kind: 'example',
         caption: '使用物品常量查询行情',
         code: `module.exports.loop = function () {
-  const q = Game.market.quote('ST:HUB', RESOURCE_STEEL);
+  const q = Game.market.quote('ST:HUB', RESOURCE_SMELTED_METAL);
   if (q) {
     console.log('钢材最新价:', q.lastPrice);
   }
@@ -382,7 +382,7 @@ const RESOURCE_BUILDING_MAT: 'building_mat' = 'building_mat';
     group: '常量与返回码',
     kind: '常量',
     summary: '默认世界建筑类型、建造成本与配方速查表（页面底部附实时加载的当前世界配置）',
-    keywords: '建筑类型 配方 ID mine_smelter power_water_station steel_carbon 建造 周期 耗材 catalog',
+    keywords: '建筑类型 配方 ID mining_t1 power_water_station steel_carbon 建造 周期 耗材 catalog',
     blocks: [
       {
         kind: 'prose',
@@ -397,7 +397,7 @@ const RESOURCE_BUILDING_MAT: 'building_mat' = 'building_mat';
           ['`recycling_plant`', '生态回收中心（8 tick）', '8 × `building_mat`；待机耗电 `1`'],
           ['`bio_greenhouse`', '生态温室（6 tick）', '6 × `building_mat`；待机耗电 `1`'],
           ['`consumer_workshop`', '生活消费工坊（8 tick）', '8 × `building_mat`；待机耗电 `1`'],
-          ['`mine_smelter`', '矿业冶炼厂（8 tick）', '8 × `building_mat`；待机耗电 `1`'],
+          ['`mining_t1`', '矿业冶炼厂（8 tick）', '8 × `building_mat`；待机耗电 `1`'],
           ['`infra_factory`', '结构与日用厂（8 tick）', '8 × `building_mat`；待机耗电 `1`'],
           ['`shipyard`', '轨道船坞（12 tick）', '14 × `building_mat`；待机耗电 `2`'],
         ],
@@ -419,9 +419,9 @@ const RESOURCE_BUILDING_MAT: 'building_mat' = 'building_mat';
           ['`make_rations`', '`consumer_workshop`（3t / 2电 / 5.0）', '4 `bio_crop` + 3 `water` → 10 `rations`'],
           ['`brew_beverage`', '`consumer_workshop`（4t / 3电 / 8.0）', '4 `bio_crop` + 6 `water` + 1 `steel` → 8 `beverage`'],
           ['`sew_clothing`', '`consumer_workshop`（4t / 3电 / 10.0）', '5 `bio_fiber` + 2 `water` + 1 `daily_goods` → 6 `clothing`'],
-          ['`mine_ore`', '`mine_smelter`（2t / 3电 / 6.0）', '无原料 → 10 `ore`'],
-          ['`steel_carbon`', '`mine_smelter`（4t / 3电 / 8.0）', '6 `ore` + 3 `bio_fiber` → 6 `steel`'],
-          ['`steel_electric`', '`mine_smelter`（4t / 16电 / 8.0）', '6 `ore` → 6 `steel`'],
+          ['`mine_ore`', '`mining_t1`（2t / 3电 / 6.0）', '无原料 → 10 `ore`'],
+          ['`steel_carbon`', '`mining_t1`（4t / 3电 / 8.0）', '6 `ore` + 3 `bio_fiber` → 6 `steel`'],
+          ['`steel_electric`', '`mining_t1`（4t / 16电 / 8.0）', '6 `ore` → 6 `steel`'],
           ['`cast_building_mat`', '`infra_factory`（4t / 3电 / 8.0）', '5 `ore` + 3 `steel` → 8 `building_mat`'],
           ['`craft_daily_goods`', '`infra_factory`（4t / 3电 / 10.0）', '3 `steel` + 2 `bio_fiber` → 6 `daily_goods`'],
           ['`build_ship_small`', '`shipyard`（10t / 12电 / 30.0）', '12 `steel` + 8 `building_mat` + 6 `daily_goods` → 1 `ship_small`'],

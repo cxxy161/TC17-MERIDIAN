@@ -70,7 +70,8 @@ export const ENTITY_ENTRIES: DocEntry[] = [
           { name: 'population', type: 'number', desc: '当前城市总人口' },
           { name: 'gravity', type: 'number', desc: '表面重力系数（直接影响地面 ↔ 轨道起降耗时与油耗）' },
           { name: 'habitability', type: 'number', desc: '宜居度指标（影响行星人口自然增长潜力）' },
-          { name: 'wasteBacklog', type: 'number', desc: '城市待消纳垃圾堆积量（`recycling_plant` 生产时可直接消纳并赚取处置凭证）' },
+          { name: 'wasteBacklog', type: 'number', desc: '城市待消纳垃圾堆积量（`recycling_t2` 生产时可直接消纳并回收再生资源）' },
+          { name: 'byproducts', type: 'Record<string, number>', desc: '城市副产物（污水 `wastewater`、垃圾 `waste`、建筑废料 `const_scrap`）待消纳堆积量映射' },
           { name: 'primaryLandPrice', type: 'number | null', desc: '当前一手未认领空地单价（信用点）；无空地时为 `null`' },
           { name: 'bankRatePct', type: 'number', desc: '本星央行当前年化基准贷款利率（百分数，如 `4.5` 表示 4.5%）' },
           { name: 'groundStorageUsed', type: 'number', desc: '本公司在该行星地面仓库当前已用物理库容（不含电力/处置凭证）' },
@@ -211,7 +212,7 @@ export const ENTITY_ENTRIES: DocEntry[] = [
   for (const plot of Object.values(Game.plots)) {
     const free = plot.capacity - plot.usedSlots;
     if (free > 0 && plot.buildings.length === 0 && plot.sites.length === 0) {
-      plot.build('mine_smelter');
+      plot.build('mining_t1');
       break;
     }
   }
@@ -352,7 +353,7 @@ export const ENTITY_ENTRIES: DocEntry[] = [
       {
         kind: 'params',
         rows: [
-          { name: 'buildingType', type: 'string', required: 'required', desc: '建筑类型 ID，见 `Game.catalog.buildings`（如 `\'mine_smelter\'`、`\'power_water_station\'`）' },
+          { name: 'buildingType', type: 'string', required: 'required', desc: '建筑类型 ID，见 `Game.catalog.buildings`（如 `\'mining_t1\'`、`\'power_water_station\'`）' },
         ],
       },
       {
@@ -381,14 +382,14 @@ export const ENTITY_ENTRIES: DocEntry[] = [
         kind: 'example',
         caption: '查询建造成本并在条件满足时直接调用 plot.build',
         code: `module.exports.loop = function () {
-  const bdef = Game.catalog.buildings.mine_smelter;
+  const bdef = Game.catalog.buildings.mining_t1;
   const plot = Object.values(Game.plots).find((p) => p.capacity - p.usedSlots >= bdef.slotsUsed);
   if (!plot) return;
 
   const ground = Game.planets[plot.planetId].groundStore;
   const matOk = bdef.buildCost.every((c) => ground[c.item] >= c.qty);
   if (matOk && Game.company.cash >= bdef.cashFeeBase * Game.cpi) {
-    const rc = plot.build('mine_smelter');
+    const rc = plot.build('mining_t1');
     if (rc === OK) console.log('建造已排期，预计耗时:', bdef.buildTicks, 'tick');
   }
 };`,
@@ -420,10 +421,12 @@ export const ENTITY_ENTRIES: DocEntry[] = [
         kind: 'fields',
         rows: [
           { name: 'id', type: 'string', desc: '建筑 ID（十进制数字字符串）' },
-          { name: 'type', type: 'string', desc: '建筑类型 ID，如 `\'mine_smelter\'`' },
+          { name: 'type', type: 'string', desc: '建筑类型 ID，如 `\'mining_t1\'`' },
+          { name: 'tier', type: 'number', desc: '建筑等级（1–5；T3 及以上工厂会随运行损耗耐久）' },
           { name: 'plotId', type: 'string', desc: '所属地块 ID' },
           { name: 'planetId', type: 'string', desc: '所在行星 ID' },
           { name: 'efficiency', type: 'number', desc: '地形效率系数（仅线性放大每次产出成品数量，不增加单次原料消耗）' },
+          { name: 'durability', type: 'number', desc: '建筑当前耐久（0–100；T3+ 仅在耐久为 0 时触发故障惩罚）' },
           { name: 'recipeId', type: 'string', desc: '当前绑定配方 ID' },
           { name: 'active', type: 'boolean', desc: '是否处于开机状态（`false` 时不扣料也不产出，每隔一周期收取轻待机电费）' },
           { name: 'progress', type: 'number', desc: '当前生产周期已累计运行 tick 数' },
@@ -436,6 +439,7 @@ export const ENTITY_ENTRIES: DocEntry[] = [
         rows: [
           { signature: 'building.setRecipe(recipeId: string)', returns: 'RetCode', desc: '切换当前生产配方（保留当前进度，按新周期运行）', id: 'Building.setRecipe' },
           { signature: 'building.setActive(active: boolean)', returns: 'RetCode', desc: '设置建筑开机（`true`）或停产（`false`）', id: 'Building.setActive' },
+          { signature: 'building.repair()', returns: 'RetCode', desc: '消耗地面 `repair_kit` 修复 T3+ 工厂耐久至 100', id: 'Building.repair' },
           { signature: 'building.demolish()', returns: 'RetCode', desc: '拆除当前建筑并立即释放所占用的地块槽位', id: 'Building.demolish' },
         ],
       },
@@ -445,6 +449,7 @@ export const ENTITY_ENTRIES: DocEntry[] = [
           { label: 'Game.buildings', id: 'Game.buildings' },
           { label: 'Building.setRecipe', id: 'Building.setRecipe' },
           { label: 'Building.setActive', id: 'Building.setActive' },
+          { label: 'Building.repair', id: 'Building.repair' },
           { label: 'Building.demolish', id: 'Building.demolish' },
         ],
       },
@@ -499,8 +504,8 @@ export const ENTITY_ENTRIES: DocEntry[] = [
         caption: '依据地面生物纤维库存自动切换炼钢工艺',
         code: `module.exports.loop = function () {
   for (const b of Object.values(Game.buildings)) {
-    if (b.type !== 'mine_smelter') continue;
-    const fiber = Game.planets[b.planetId].groundStore[RESOURCE_BIO_FIBER];
+    if (b.type !== 'mining_t1') continue;
+    const fiber = Game.planets[b.planetId].groundStore[RESOURCE_NATURAL_FIBER];
     const target = fiber >= 6 ? 'steel_carbon' : 'steel_electric';
     if (b.recipeId !== target) b.setRecipe(target);
   }
@@ -564,8 +569,8 @@ export const ENTITY_ENTRIES: DocEntry[] = [
         caption: '当母星地面钢材堆存超 200 件时临时关停部分冶炼厂',
         code: `module.exports.loop = function () {
   for (const b of Object.values(Game.buildings)) {
-    if (b.type === 'mine_smelter' && (b.recipeId === 'steel_carbon' || b.recipeId === 'steel_electric')) {
-      const steelQty = Game.planets[b.planetId].groundStore[RESOURCE_STEEL];
+    if (b.type === 'mining_t1' && (b.recipeId === 'steel_carbon' || b.recipeId === 'steel_electric')) {
+      const steelQty = Game.planets[b.planetId].groundStore[RESOURCE_SMELTED_METAL];
       const wantActive = steelQty < 200;
       if (b.active !== wantActive) b.setActive(wantActive);
     }
@@ -577,6 +582,55 @@ export const ENTITY_ENTRIES: DocEntry[] = [
         items: [
           { label: 'Building', id: 'Building' },
           { label: 'Building.setRecipe', id: 'Building.setRecipe' },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'Building.repair',
+    title: 'repair',
+    group: '实体与数据结构',
+    parent: 'Building',
+    kind: '方法',
+    summary: '消耗地面维修件修复 T3 及以上工厂耐久至 100',
+    keywords: 'Building.repair 维修 工厂 耐久 repair_kit',
+    blocks: [
+      {
+        kind: 'prose',
+        text: '修复 T3 及以上等级工厂的耐久至 100。仅在 `building.tier >= 3` 且 `building.durability < 99.9` 时可调用；消耗建筑所在行星地面仓库中的 `repair_kit`（T3 消耗 2 个，T4 消耗 4 个，T5 消耗 6 个）。',
+      },
+      {
+        kind: 'syntax',
+        code: 'building.repair(): RetCode',
+      },
+      {
+        kind: 'params',
+        rows: [],
+      },
+      {
+        kind: 'returns',
+        type: 'RetCode',
+        desc: '成功返回 `OK`（`0`），否则返回对应错误码',
+      },
+      {
+        kind: 'errors',
+        rows: [
+          { code: 'ERR_NOT_OWNER', when: '建筑不存在或不属于当前公司' },
+          { code: 'ERR_INVALID_TARGET', when: '建筑为 T1/T2（无需维修），或耐久已满（`>= 99.9`）' },
+          { code: 'ERR_NOT_ENOUGH_RESOURCES', when: '所在行星地面仓库 `repair_kit` 数量不足' },
+        ],
+      },
+      {
+        kind: 'settlement',
+        items: [
+          '落账阶段复核地面仓库 `repair_kit` 数量与建筑耐久；不足或已满时在 `Game.lastTick.rejected` 报对应错误码。',
+        ],
+      },
+      {
+        kind: 'links',
+        items: [
+          { label: 'Building', id: 'Building' },
+          { label: 'Ship.repair', id: 'Ship.repair' },
         ],
       },
     ],
@@ -659,7 +713,7 @@ export const ENTITY_ENTRIES: DocEntry[] = [
           { name: 'id', type: 'string', desc: '工地全局唯一 ID（可通过 `Game.getObjectById(site.id)` 检索）' },
           { name: 'plotId', type: 'string', desc: '所在地块 ID' },
           { name: 'planetId', type: 'string', desc: '所在行星 ID' },
-          { name: 'buildingType', type: 'string', desc: '正在建造的建筑类型 ID，如 `\'mine_smelter\'`' },
+          { name: 'buildingType', type: 'string', desc: '正在建造的建筑类型 ID，如 `\'mining_t1\'`' },
           { name: 'finishTick', type: 'number', desc: '预计正式落成并迁入 `Game.buildings` 的绝对 tick 序号' },
           { name: 'ticksRemaining', type: 'number', desc: '距离完工的剩余 tick 数（随每个 tick 自动减 1）' },
         ],
@@ -715,7 +769,7 @@ export const ENTITY_ENTRIES: DocEntry[] = [
         rows: [
           { signature: 'ship.dispatch(to: string, cargo?: Record<string, number>)', returns: 'RetCode', desc: '从当前位置 `ship.location` 起飞，消耗飞船独立燃料舱并将货物运往目的地 `to`', id: 'Ship.dispatch' },
           { signature: 'ship.refuel(amount?: number)', returns: 'RetCode', desc: '从当前位置仓库抽取 `fuel` 补充飞船燃料舱，省略参数时默认加满', id: 'Ship.refuel' },
-          { signature: 'ship.repair()', returns: 'RetCode', desc: '消耗当前位置的 `daily_goods` 将飞船耐久恢复至 100', id: 'Ship.repair' },
+          { signature: 'ship.repair()', returns: 'RetCode', desc: '消耗当前位置的 `repair_kit` 将飞船耐久恢复至 100', id: 'Ship.repair' },
           { signature: 'ship.pack()', returns: 'RetCode', desc: '将空载且满耐久的空闲货船拆解打包回当前位置的仓库物品库存', id: 'Ship.pack' },
         ],
       },
@@ -794,10 +848,10 @@ export const ENTITY_ENTRIES: DocEntry[] = [
   const mult = ship.size === 'large' ? 4 : ship.size === 'medium' ? 2 : 1;
   if (ground[RESOURCE_FUEL] < route.fuel * mult) return;
 
-  const qty = Math.min(ground[RESOURCE_STEEL], ship.capacity);
+  const qty = Math.min(ground[RESOURCE_SMELTED_METAL], ship.capacity);
   if (qty <= 0) return;
 
-  const rc = ship.dispatch(sid, { [RESOURCE_STEEL]: qty });
+  const rc = ship.dispatch(sid, { [RESOURCE_SMELTED_METAL]: qty });
   if (rc === OK) console.log('已发出飞船:', ship.id, '数量:', qty);
 };`,
       },
@@ -818,7 +872,7 @@ export const ENTITY_ENTRIES: DocEntry[] = [
     parent: 'Ship',
     kind: '方法',
     summary: '消耗所在位置仓库中的维修件（daily_goods）将飞船耐久恢复至 100',
-    keywords: 'Ship.repair 修船 维修 耐久 daily_goods',
+    keywords: 'Ship.repair 修船 维修 耐久 repair_kit',
     blocks: [
       {
         kind: 'prose',
@@ -1012,7 +1066,7 @@ export const ENTITY_ENTRIES: DocEntry[] = [
     blocks: [
       {
         kind: 'prose',
-        text: '`planet.groundStore`、`planet.stationStore`、`station.store` 与 `ship.store` 均实现统一的 `Store` 接口。读取已注册物品 ID（如 `store[RESOURCE_STEEL]`）在零库存时直接返回 `0`，未注册键返回 `undefined`。',
+        text: '`planet.groundStore`、`planet.stationStore`、`station.store` 与 `ship.store` 均实现统一的 `Store` 接口。读取已注册物品 ID（如 `store[RESOURCE_SMELTED_METAL]`）在零库存时直接返回 `0`，未注册键返回 `undefined`。',
       },
       {
         kind: 'fields',
@@ -1073,7 +1127,7 @@ export const ENTITY_ENTRIES: DocEntry[] = [
         caption: '查询母星地面仓总库存与钢材存量',
         code: `module.exports.loop = function () {
   const ground = Game.planets[Game.company.homePlanetId].groundStore;
-  console.log('总件数:', ground.getUsedCapacity(), '钢材:', ground.getUsedCapacity(RESOURCE_STEEL));
+  console.log('总件数:', ground.getUsedCapacity(), '钢材:', ground.getUsedCapacity(RESOURCE_SMELTED_METAL));
 };`,
       },
       {

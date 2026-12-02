@@ -1,30 +1,30 @@
 {
-  "schema_version": "1.0.0",
+  "schema_version": "2.0.0",
   "meta": {
-    "name": "Meridian 3×5 起步产线包",
+    "name": "Meridian 53-Item 18-Factory Production Pack",
     "author": "Meridian",
     "ticks_per_day": 24,
     "tick_seconds": 60,
-    "updated_at": "2026-11-23T06:00:00Z"
+    "updated_at": "2026-12-02T00:00:00Z"
   },
   "demand_categories": [
     {
       "id": "env_support",
       "name": "维生与环保",
       "wealth_tier": 1,
-      "description": "电力、净水、氧气与城市垃圾消纳处理"
+      "description": "电力、净水、工业能源与城市三废消纳"
     },
     {
       "id": "daily_life",
       "name": "饮食与穿着",
       "wealth_tier": 1,
-      "description": "基础口粮、营养饮料与基础衣物消费"
+      "description": "各级口粮、饮品酒类、医疗与服饰"
     },
     {
       "id": "infra_tools",
-      "name": "基建与日用",
+      "name": "基建与航天",
       "wealth_tier": 1,
-      "description": "结构建材扩建与居民日用工具五金"
+      "description": "建材、维修件、高精电子与飞船制造"
     }
   ],
   "professions": [
@@ -33,8 +33,11 @@
       "name": "环境能源与回收",
       "demand_category": "env_support",
       "color": "#38bdf8",
-      "description": "统筹电力、净水、氧气、推进燃料与城市垃圾回收链条，用稳健的民生刚需开启星际基业。",
-      "starter_buildings": ["power_water_station", "recycling_plant"],
+      "description": "统筹电力、净水、流体抽采、基础化工与城市三废再生循环。",
+      "starter_buildings": [
+        "hydro_station_t1",
+        "power_t2"
+      ],
       "efficiency_bonus": {}
     },
     {
@@ -42,660 +45,2995 @@
       "name": "生态农食与轻纺",
       "demand_category": "daily_life",
       "color": "#3fb950",
-      "description": "依托生物作物培育口粮、饮料与日用衣物，并向上下游供应冶炼碳源与轻工原料。",
-      "starter_buildings": ["bio_greenhouse", "consumer_workshop"],
+      "description": "依托农牧作物培育口粮、饮品、酒类与功能服饰，支撑全星区民生供给。",
+      "starter_buildings": [
+        "bio_farm_t1",
+        "food_t3"
+      ],
       "efficiency_bonus": {}
     },
     {
       "id": "mining_ind",
-      "name": "矿业与重工基建",
+      "name": "矿业与重工造船",
       "demand_category": "infra_tools",
       "color": "#f0883e",
-      "description": "起步深耕矿石、钢材、结构建材与日用维修品供应链，掌握工业扩张与星际造船根基。",
-      "starter_buildings": ["mine_smelter", "infra_factory"],
+      "description": "深耕采掘冶炼、建材机电、高精芯片与飞船模组，掌握星际造船命脉。",
+      "starter_buildings": [
+        "mining_t1",
+        "refinery_t2"
+      ],
       "efficiency_bonus": {}
     }
   ],
+  "city_tiers": [
+    {
+      "level": 1,
+      "items": [
+        {
+          "item": "water",
+          "per_1k": 10.0,
+          "instant": false
+        },
+        {
+          "item": "simple_rations",
+          "per_1k": 8.0,
+          "instant": false
+        },
+        {
+          "item": "power",
+          "per_1k": 12.0,
+          "instant": true
+        }
+      ],
+      "byproducts": [
+        {
+          "item": "wastewater",
+          "per_1k": 3.0
+        }
+      ]
+    },
+    {
+      "level": 2,
+      "items": [
+        {
+          "item": "basic_clothing",
+          "per_1k": 3.5,
+          "instant": false
+        },
+        {
+          "item": "beverage",
+          "per_1k": 4.5,
+          "instant": false
+        },
+        {
+          "item": "building_mat",
+          "per_1k": 4.0,
+          "instant": false
+        },
+        {
+          "item": "med_supply",
+          "per_1k": 2.5,
+          "instant": false
+        }
+      ],
+      "byproducts": [
+        {
+          "item": "wastewater",
+          "per_1k": 4.0
+        },
+        {
+          "item": "waste",
+          "per_1k": 4.0
+        }
+      ]
+    },
+    {
+      "level": 3,
+      "items": [
+        {
+          "item": "fine_rations",
+          "per_1k": 2.2,
+          "instant": false
+        },
+        {
+          "item": "alcohol",
+          "per_1k": 2.5,
+          "instant": false
+        },
+        {
+          "item": "adv_building_mat",
+          "per_1k": 2.5,
+          "instant": false
+        },
+        {
+          "item": "life_support",
+          "per_1k": 1.8,
+          "instant": false
+        }
+      ],
+      "byproducts": [
+        {
+          "item": "wastewater",
+          "per_1k": 9.0
+        },
+        {
+          "item": "waste",
+          "per_1k": 5.0
+        }
+      ]
+    },
+    {
+      "level": 4,
+      "items": [
+        {
+          "item": "adv_clothing",
+          "per_1k": 1.6,
+          "instant": false
+        },
+        {
+          "item": "hazmat_suit",
+          "per_1k": 1.4,
+          "instant": false
+        },
+        {
+          "item": "repair_kit",
+          "per_1k": 1.5,
+          "instant": false
+        },
+        {
+          "item": "computer",
+          "per_1k": 1.5,
+          "instant": false
+        }
+      ],
+      "byproducts": [
+        {
+          "item": "waste",
+          "per_1k": 14.0
+        },
+        {
+          "item": "const_scrap",
+          "per_1k": 3.5
+        }
+      ]
+    },
+    {
+      "level": 5,
+      "items": [
+        {
+          "item": "luxury_rations",
+          "per_1k": 1.0,
+          "instant": false
+        },
+        {
+          "item": "adv_fuel",
+          "per_1k": 1.6,
+          "instant": false
+        },
+        {
+          "item": "civil_ship",
+          "per_1k": 0.35,
+          "instant": false
+        }
+      ],
+      "byproducts": [
+        {
+          "item": "wastewater",
+          "per_1k": 14.0
+        },
+        {
+          "item": "waste",
+          "per_1k": 8.0
+        },
+        {
+          "item": "const_scrap",
+          "per_1k": 7.0
+        }
+      ]
+    }
+  ],
   "items": [
+    {
+      "id": "metal_ore",
+      "name": "金属矿物",
+      "role": "foundation",
+      "profession": "mining_ind",
+      "demand_category": "infra_tools",
+      "wealth_tier": 1,
+      "step_depth": 0,
+      "volume": 1.2,
+      "mass": 2.4,
+      "base_demand_per_1k": 0.0,
+      "tags": [
+        "ore",
+        "mineral"
+      ],
+      "ref_price": 0.5
+    },
+    {
+      "id": "rare_metal",
+      "name": "稀有金属",
+      "role": "foundation",
+      "profession": "mining_ind",
+      "demand_category": "infra_tools",
+      "wealth_tier": 1,
+      "step_depth": 0,
+      "volume": 1.0,
+      "mass": 2.8,
+      "base_demand_per_1k": 0.0,
+      "tags": [
+        "ore",
+        "rare"
+      ],
+      "ref_price": 1.49
+    },
+    {
+      "id": "stone_ore",
+      "name": "矿石",
+      "role": "foundation",
+      "profession": "mining_ind",
+      "demand_category": "infra_tools",
+      "wealth_tier": 1,
+      "step_depth": 0,
+      "volume": 1.4,
+      "mass": 2.6,
+      "base_demand_per_1k": 0.0,
+      "tags": [
+        "ore",
+        "stone"
+      ],
+      "ref_price": 0.5
+    },
+    {
+      "id": "crude_oil",
+      "name": "原油",
+      "role": "foundation",
+      "profession": "env_recycle",
+      "demand_category": "env_support",
+      "wealth_tier": 1,
+      "step_depth": 0,
+      "volume": 1.1,
+      "mass": 0.9,
+      "base_demand_per_1k": 0.0,
+      "tags": [
+        "fluid",
+        "oil"
+      ],
+      "ref_price": 0.6
+    },
+    {
+      "id": "hydrogen",
+      "name": "氢气",
+      "role": "foundation",
+      "profession": "env_recycle",
+      "demand_category": "env_support",
+      "wealth_tier": 1,
+      "step_depth": 0,
+      "volume": 0.8,
+      "mass": 0.2,
+      "base_demand_per_1k": 0.0,
+      "tags": [
+        "gas"
+      ],
+      "ref_price": 0.68
+    },
+    {
+      "id": "water",
+      "name": "水",
+      "role": "city_consume",
+      "profession": "env_recycle",
+      "demand_category": "env_support",
+      "wealth_tier": 1,
+      "step_depth": 0,
+      "volume": 1.0,
+      "mass": 1.0,
+      "base_demand_per_1k": 10.0,
+      "tags": [
+        "fluid",
+        "water"
+      ],
+      "ref_price": 0.5
+    },
+    {
+      "id": "food_crop",
+      "name": "粮食作物",
+      "role": "foundation",
+      "profession": "agri_bio",
+      "demand_category": "daily_life",
+      "wealth_tier": 1,
+      "step_depth": 0,
+      "volume": 0.9,
+      "mass": 0.6,
+      "base_demand_per_1k": 0.0,
+      "tags": [
+        "bio",
+        "crop"
+      ],
+      "ref_price": 0.55
+    },
+    {
+      "id": "ind_crop",
+      "name": "生产作物",
+      "role": "foundation",
+      "profession": "agri_bio",
+      "demand_category": "daily_life",
+      "wealth_tier": 1,
+      "step_depth": 0,
+      "volume": 0.9,
+      "mass": 0.5,
+      "base_demand_per_1k": 0.0,
+      "tags": [
+        "bio",
+        "crop"
+      ],
+      "ref_price": 0.52
+    },
+    {
+      "id": "meat",
+      "name": "肉",
+      "role": "foundation",
+      "profession": "agri_bio",
+      "demand_category": "daily_life",
+      "wealth_tier": 1,
+      "step_depth": 0,
+      "volume": 0.8,
+      "mass": 0.8,
+      "base_demand_per_1k": 0.0,
+      "tags": [
+        "bio",
+        "food"
+      ],
+      "ref_price": 1.31
+    },
+    {
+      "id": "smelted_metal",
+      "name": "冶炼金属",
+      "role": "factory_consume",
+      "profession": "mining_ind",
+      "demand_category": "infra_tools",
+      "wealth_tier": 2,
+      "step_depth": 1,
+      "volume": 1.0,
+      "mass": 3.0,
+      "base_demand_per_1k": 0.0,
+      "tags": [
+        "metal"
+      ],
+      "ref_price": 2.47
+    },
+    {
+      "id": "refined_ore",
+      "name": "精炼矿石",
+      "role": "factory_consume",
+      "profession": "mining_ind",
+      "demand_category": "infra_tools",
+      "wealth_tier": 2,
+      "step_depth": 1,
+      "volume": 1.0,
+      "mass": 2.2,
+      "base_demand_per_1k": 0.0,
+      "tags": [
+        "mineral"
+      ],
+      "ref_price": 2.24
+    },
+    {
+      "id": "basic_chem",
+      "name": "基础化工",
+      "role": "factory_consume",
+      "profession": "env_recycle",
+      "demand_category": "env_support",
+      "wealth_tier": 2,
+      "step_depth": 1,
+      "volume": 0.9,
+      "mass": 1.0,
+      "base_demand_per_1k": 0.0,
+      "tags": [
+        "chem"
+      ],
+      "ref_price": 2.41
+    },
+    {
+      "id": "ind_gas",
+      "name": "工业气体",
+      "role": "factory_consume",
+      "profession": "env_recycle",
+      "demand_category": "env_support",
+      "wealth_tier": 2,
+      "step_depth": 1,
+      "volume": 0.7,
+      "mass": 0.4,
+      "base_demand_per_1k": 0.0,
+      "tags": [
+        "gas"
+      ],
+      "ref_price": 2.09
+    },
     {
       "id": "power",
       "name": "电力",
       "role": "factory_consume",
       "profession": "env_recycle",
       "demand_category": "env_support",
-      "wealth_tier": 2,
-      "step_depth": 0,
+      "wealth_tier": 1,
+      "step_depth": 1,
       "volume": 0.1,
       "mass": 0.0,
-      "ref_price": 1.5,
       "base_demand_per_1k": 12.0,
-      "tags": ["power"]
-    },
-    {
-      "id": "water",
-      "name": "净水",
-      "role": "planet_supply",
-      "profession": "env_recycle",
-      "demand_category": "env_support",
-      "wealth_tier": 1,
-      "step_depth": 0,
-      "volume": 1.0,
-      "mass": 1.0,
-      "ref_price": 2.0,
-      "base_demand_per_1k": 20.0,
-      "tags": ["basic_survival"]
-    },
-    {
-      "id": "oxygen",
-      "name": "氧气",
-      "role": "planet_supply",
-      "profession": "env_recycle",
-      "demand_category": "env_support",
-      "wealth_tier": 2,
-      "step_depth": 1,
-      "volume": 0.8,
-      "mass": 0.6,
-      "ref_price": 4.0,
-      "base_demand_per_1k": 18.0,
-      "tags": ["basic_survival"]
+      "tags": [
+        "power"
+      ],
+      "ref_price": 1.2
     },
     {
       "id": "fuel",
       "name": "燃料",
       "role": "factory_consume",
       "profession": "env_recycle",
-      "demand_category": null,
-      "wealth_tier": 1,
+      "demand_category": "env_support",
+      "wealth_tier": 2,
       "step_depth": 1,
       "volume": 1.0,
       "mass": 0.8,
-      "ref_price": 8.0,
       "base_demand_per_1k": 0.0,
-      "tags": ["fuel"]
+      "tags": [
+        "fuel"
+      ],
+      "ref_price": 2.11
     },
     {
-      "id": "disposal_cert",
-      "name": "垃圾消纳",
-      "role": "planet_supply",
+      "id": "natural_fiber",
+      "name": "天然纤维",
+      "role": "factory_consume",
+      "profession": "agri_bio",
+      "demand_category": "daily_life",
+      "wealth_tier": 2,
+      "step_depth": 1,
+      "volume": 0.7,
+      "mass": 0.4,
+      "base_demand_per_1k": 0.0,
+      "tags": [
+        "fiber"
+      ],
+      "ref_price": 1.72
+    },
+    {
+      "id": "synth_fiber",
+      "name": "合成纤维",
+      "role": "factory_consume",
       "profession": "env_recycle",
-      "demand_category": "env_support",
-      "wealth_tier": 3,
+      "demand_category": "daily_life",
+      "wealth_tier": 2,
       "step_depth": 1,
-      "volume": 0.1,
-      "mass": 0.1,
-      "ref_price": 6.0,
-      "base_demand_per_1k": 15.0,
-      "tags": ["waste_service"]
-    },
-    {
-      "id": "waste",
-      "name": "城市废料",
-      "role": "byproduct",
-      "profession": "system",
-      "demand_category": null,
-      "wealth_tier": 1,
-      "step_depth": 0,
-      "volume": 1.2,
-      "mass": 1.0,
-      "ref_price": 0.0,
+      "volume": 0.7,
+      "mass": 0.5,
       "base_demand_per_1k": 0.0,
-      "tags": ["waste"]
+      "tags": [
+        "fiber"
+      ],
+      "ref_price": 4.17
     },
     {
-      "id": "bio_crop",
-      "name": "生物作物",
-      "role": "foundation",
+      "id": "fertilizer",
+      "name": "农业肥料",
+      "role": "factory_consume",
       "profession": "agri_bio",
-      "demand_category": null,
-      "wealth_tier": 1,
+      "demand_category": "daily_life",
+      "wealth_tier": 2,
       "step_depth": 1,
-      "volume": 1.0,
-      "mass": 0.9,
-      "ref_price": 4.0,
-      "base_demand_per_1k": 0.0,
-      "tags": ["agri_raw"]
-    },
-    {
-      "id": "bio_fiber",
-      "name": "生物纤维",
-      "role": "foundation",
-      "profession": "agri_bio",
-      "demand_category": null,
-      "wealth_tier": 1,
-      "step_depth": 2,
       "volume": 0.9,
-      "mass": 0.6,
-      "ref_price": 7.0,
-      "base_demand_per_1k": 0.0,
-      "tags": ["carbon", "textile_raw"]
-    },
-    {
-      "id": "rations",
-      "name": "基础口粮",
-      "role": "planet_supply",
-      "profession": "agri_bio",
-      "demand_category": "daily_life",
-      "wealth_tier": 1,
-      "step_depth": 1,
-      "volume": 1.0,
-      "mass": 0.9,
-      "ref_price": 7.5,
-      "base_demand_per_1k": 22.0,
-      "tags": ["basic_survival"]
-    },
-    {
-      "id": "beverage",
-      "name": "营养饮料",
-      "role": "planet_supply",
-      "profession": "agri_bio",
-      "demand_category": "daily_life",
-      "wealth_tier": 3,
-      "step_depth": 2,
-      "volume": 1.1,
       "mass": 1.1,
-      "ref_price": 18.0,
-      "base_demand_per_1k": 9.0,
-      "tags": ["tier1_plus"]
-    },
-    {
-      "id": "clothing",
-      "name": "基础衣物",
-      "role": "planet_supply",
-      "profession": "agri_bio",
-      "demand_category": "daily_life",
-      "wealth_tier": 4,
-      "step_depth": 3,
-      "volume": 1.2,
-      "mass": 0.7,
-      "ref_price": 30.0,
-      "base_demand_per_1k": 6.0,
-      "tags": ["tier1_plus"]
-    },
-    {
-      "id": "ore",
-      "name": "基础矿石",
-      "role": "foundation",
-      "profession": "mining_ind",
-      "demand_category": null,
-      "wealth_tier": 1,
-      "step_depth": 0,
-      "volume": 1.5,
-      "mass": 2.0,
-      "ref_price": 2.8,
       "base_demand_per_1k": 0.0,
-      "tags": ["ore"]
-    },
-    {
-      "id": "steel",
-      "name": "金属钢材",
-      "role": "foundation",
-      "profession": "mining_ind",
-      "demand_category": null,
-      "wealth_tier": 1,
-      "step_depth": 1,
-      "volume": 1.8,
-      "mass": 2.6,
-      "ref_price": 13.0,
-      "base_demand_per_1k": 0.0,
-      "tags": ["metal"]
+      "tags": [
+        "agri"
+      ],
+      "ref_price": 3.84
     },
     {
       "id": "building_mat",
-      "name": "结构建材",
+      "name": "建材",
+      "role": "city_consume",
+      "profession": "mining_ind",
+      "demand_category": "infra_tools",
+      "wealth_tier": 2,
+      "step_depth": 1,
+      "volume": 1.8,
+      "mass": 2.5,
+      "base_demand_per_1k": 4.0,
+      "tags": [
+        "infra"
+      ],
+      "ref_price": 3.26
+    },
+    {
+      "id": "wastewater",
+      "name": "污水",
+      "role": "byproduct",
+      "profession": "env_recycle",
+      "demand_category": "env_support",
+      "wealth_tier": 1,
+      "step_depth": 1,
+      "volume": 1.0,
+      "mass": 1.0,
+      "base_demand_per_1k": 0.0,
+      "tags": [
+        "byproduct"
+      ],
+      "ref_price": 0.25
+    },
+    {
+      "id": "waste",
+      "name": "垃圾",
+      "role": "byproduct",
+      "profession": "env_recycle",
+      "demand_category": "env_support",
+      "wealth_tier": 1,
+      "step_depth": 1,
+      "volume": 1.2,
+      "mass": 0.9,
+      "base_demand_per_1k": 0.0,
+      "tags": [
+        "byproduct"
+      ],
+      "ref_price": 0.25
+    },
+    {
+      "id": "alloy",
+      "name": "合金",
       "role": "factory_consume",
       "profession": "mining_ind",
       "demand_category": "infra_tools",
-      "wealth_tier": 5,
+      "wealth_tier": 3,
       "step_depth": 2,
-      "volume": 2.2,
-      "mass": 2.4,
-      "ref_price": 18.0,
-      "base_demand_per_1k": 8.0,
-      "tags": ["build"]
+      "volume": 1.1,
+      "mass": 3.4,
+      "base_demand_per_1k": 0.0,
+      "tags": [
+        "metal"
+      ],
+      "ref_price": 6.99
     },
     {
-      "id": "daily_goods",
-      "name": "日用品(兼维修)",
-      "role": "planet_supply",
+      "id": "chem_product",
+      "name": "化工制品",
+      "role": "factory_consume",
+      "profession": "env_recycle",
+      "demand_category": "env_support",
+      "wealth_tier": 3,
+      "step_depth": 2,
+      "volume": 0.9,
+      "mass": 1.1,
+      "base_demand_per_1k": 0.0,
+      "tags": [
+        "chem"
+      ],
+      "ref_price": 6.96
+    },
+    {
+      "id": "mech_part",
+      "name": "机械元件",
+      "role": "factory_consume",
+      "profession": "mining_ind",
+      "demand_category": "infra_tools",
+      "wealth_tier": 3,
+      "step_depth": 2,
+      "volume": 1.0,
+      "mass": 2.0,
+      "base_demand_per_1k": 0.0,
+      "tags": [
+        "component"
+      ],
+      "ref_price": 6.67
+    },
+    {
+      "id": "elec_part",
+      "name": "电子元件",
+      "role": "factory_consume",
+      "profession": "mining_ind",
+      "demand_category": "infra_tools",
+      "wealth_tier": 3,
+      "step_depth": 2,
+      "volume": 0.6,
+      "mass": 0.9,
+      "base_demand_per_1k": 0.0,
+      "tags": [
+        "component",
+        "elec"
+      ],
+      "ref_price": 6.69
+    },
+    {
+      "id": "coolant",
+      "name": "冷却液",
+      "role": "factory_consume",
+      "profession": "env_recycle",
+      "demand_category": "env_support",
+      "wealth_tier": 3,
+      "step_depth": 2,
+      "volume": 0.9,
+      "mass": 1.0,
+      "base_demand_per_1k": 0.0,
+      "tags": [
+        "fluid"
+      ],
+      "ref_price": 4.95
+    },
+    {
+      "id": "adv_building_mat",
+      "name": "高级建材",
+      "role": "city_consume",
+      "profession": "mining_ind",
+      "demand_category": "infra_tools",
+      "wealth_tier": 3,
+      "step_depth": 2,
+      "volume": 2.0,
+      "mass": 2.8,
+      "base_demand_per_1k": 2.5,
+      "tags": [
+        "infra"
+      ],
+      "ref_price": 13.63
+    },
+    {
+      "id": "repair_kit",
+      "name": "维修件",
+      "role": "city_consume",
+      "profession": "mining_ind",
+      "demand_category": "infra_tools",
+      "wealth_tier": 3,
+      "step_depth": 2,
+      "volume": 0.8,
+      "mass": 1.4,
+      "base_demand_per_1k": 1.5,
+      "tags": [
+        "repair"
+      ],
+      "ref_price": 13.23
+    },
+    {
+      "id": "simple_rations",
+      "name": "简单口粮",
+      "role": "city_consume",
+      "profession": "agri_bio",
+      "demand_category": "daily_life",
+      "wealth_tier": 1,
+      "step_depth": 2,
+      "volume": 0.6,
+      "mass": 0.6,
+      "base_demand_per_1k": 8.0,
+      "tags": [
+        "food"
+      ],
+      "ref_price": 1.87
+    },
+    {
+      "id": "beverage",
+      "name": "饮料",
+      "role": "city_consume",
+      "profession": "agri_bio",
+      "demand_category": "daily_life",
+      "wealth_tier": 2,
+      "step_depth": 2,
+      "volume": 0.7,
+      "mass": 0.8,
+      "base_demand_per_1k": 4.5,
+      "tags": [
+        "food"
+      ],
+      "ref_price": 1.96
+    },
+    {
+      "id": "alcohol",
+      "name": "酒",
+      "role": "city_consume",
+      "profession": "agri_bio",
+      "demand_category": "daily_life",
+      "wealth_tier": 3,
+      "step_depth": 2,
+      "volume": 0.7,
+      "mass": 0.8,
+      "base_demand_per_1k": 2.5,
+      "tags": [
+        "food"
+      ],
+      "ref_price": 4.52
+    },
+    {
+      "id": "basic_clothing",
+      "name": "基础衣物",
+      "role": "city_consume",
+      "profession": "agri_bio",
+      "demand_category": "daily_life",
+      "wealth_tier": 2,
+      "step_depth": 2,
+      "volume": 0.7,
+      "mass": 0.4,
+      "base_demand_per_1k": 3.5,
+      "tags": [
+        "clothing"
+      ],
+      "ref_price": 4.84
+    },
+    {
+      "id": "med_supply",
+      "name": "医疗物品",
+      "role": "city_consume",
+      "profession": "agri_bio",
+      "demand_category": "daily_life",
+      "wealth_tier": 2,
+      "step_depth": 2,
+      "volume": 0.5,
+      "mass": 0.5,
+      "base_demand_per_1k": 2.5,
+      "tags": [
+        "medical"
+      ],
+      "ref_price": 6.88
+    },
+    {
+      "id": "const_scrap",
+      "name": "建筑废料",
+      "role": "byproduct",
+      "profession": "env_recycle",
+      "demand_category": "env_support",
+      "wealth_tier": 2,
+      "step_depth": 2,
+      "volume": 1.6,
+      "mass": 2.2,
+      "base_demand_per_1k": 0.0,
+      "tags": [
+        "byproduct"
+      ],
+      "ref_price": 0.4
+    },
+    {
+      "id": "tobacco",
+      "name": "烟草（预留）",
+      "role": "city_consume",
+      "profession": "agri_bio",
+      "demand_category": "daily_life",
+      "wealth_tier": 3,
+      "step_depth": 2,
+      "volume": 0.5,
+      "mass": 0.3,
+      "base_demand_per_1k": 0.0,
+      "tags": [
+        "reserved"
+      ],
+      "ref_price": 12.0
+    },
+    {
+      "id": "chip",
+      "name": "芯片",
+      "role": "factory_consume",
+      "profession": "mining_ind",
+      "demand_category": "infra_tools",
+      "wealth_tier": 4,
+      "step_depth": 3,
+      "volume": 0.3,
+      "mass": 0.4,
+      "base_demand_per_1k": 0.0,
+      "tags": [
+        "hightech"
+      ],
+      "ref_price": 21.49
+    },
+    {
+      "id": "composite",
+      "name": "复合材料",
+      "role": "factory_consume",
       "profession": "mining_ind",
       "demand_category": "infra_tools",
       "wealth_tier": 4,
       "step_depth": 3,
       "volume": 1.2,
-      "mass": 1.0,
-      "ref_price": 28.0,
-      "base_demand_per_1k": 5.0,
-      "tags": ["tier1_plus", "repair"]
+      "mass": 1.8,
+      "base_demand_per_1k": 0.0,
+      "tags": [
+        "material"
+      ],
+      "ref_price": 21.01
+    },
+    {
+      "id": "precision_inst",
+      "name": "精密仪器",
+      "role": "factory_consume",
+      "profession": "mining_ind",
+      "demand_category": "infra_tools",
+      "wealth_tier": 4,
+      "step_depth": 3,
+      "volume": 0.8,
+      "mass": 1.2,
+      "base_demand_per_1k": 0.0,
+      "tags": [
+        "hightech"
+      ],
+      "ref_price": 28.96
+    },
+    {
+      "id": "computer",
+      "name": "计算机",
+      "role": "city_consume",
+      "profession": "mining_ind",
+      "demand_category": "infra_tools",
+      "wealth_tier": 4,
+      "step_depth": 3,
+      "volume": 0.9,
+      "mass": 1.1,
+      "base_demand_per_1k": 1.5,
+      "tags": [
+        "hightech"
+      ],
+      "ref_price": 51.88
+    },
+    {
+      "id": "ship_frame",
+      "name": "飞船框架",
+      "role": "factory_consume",
+      "profession": "mining_ind",
+      "demand_category": "infra_tools",
+      "wealth_tier": 4,
+      "step_depth": 3,
+      "volume": 4.0,
+      "mass": 6.0,
+      "base_demand_per_1k": 0.0,
+      "tags": [
+        "ship_mod"
+      ],
+      "ref_price": 81.81
+    },
+    {
+      "id": "ship_thruster",
+      "name": "飞船动力推进模组",
+      "role": "factory_consume",
+      "profession": "mining_ind",
+      "demand_category": "infra_tools",
+      "wealth_tier": 4,
+      "step_depth": 3,
+      "volume": 3.0,
+      "mass": 4.5,
+      "base_demand_per_1k": 0.0,
+      "tags": [
+        "ship_mod"
+      ],
+      "ref_price": 81.77
+    },
+    {
+      "id": "ship_cargo_mod",
+      "name": "飞船仓储模组",
+      "role": "factory_consume",
+      "profession": "mining_ind",
+      "demand_category": "infra_tools",
+      "wealth_tier": 4,
+      "step_depth": 3,
+      "volume": 3.5,
+      "mass": 3.5,
+      "base_demand_per_1k": 0.0,
+      "tags": [
+        "ship_mod"
+      ],
+      "ref_price": 57.71
+    },
+    {
+      "id": "ship_ctrl_mod",
+      "name": "飞船控制模组",
+      "role": "factory_consume",
+      "profession": "mining_ind",
+      "demand_category": "infra_tools",
+      "wealth_tier": 4,
+      "step_depth": 3,
+      "volume": 2.0,
+      "mass": 2.2,
+      "base_demand_per_1k": 0.0,
+      "tags": [
+        "ship_mod"
+      ],
+      "ref_price": 96.41
+    },
+    {
+      "id": "life_support",
+      "name": "维生设备",
+      "role": "city_consume",
+      "profession": "env_recycle",
+      "demand_category": "env_support",
+      "wealth_tier": 3,
+      "step_depth": 3,
+      "volume": 1.5,
+      "mass": 2.0,
+      "base_demand_per_1k": 1.8,
+      "tags": [
+        "lifesupport"
+      ],
+      "ref_price": 26.68
+    },
+    {
+      "id": "adv_fuel",
+      "name": "高性能燃料",
+      "role": "city_consume",
+      "profession": "env_recycle",
+      "demand_category": "env_support",
+      "wealth_tier": 5,
+      "step_depth": 3,
+      "volume": 1.1,
+      "mass": 0.9,
+      "base_demand_per_1k": 1.6,
+      "tags": [
+        "fuel"
+      ],
+      "ref_price": 12.16
+    },
+    {
+      "id": "fine_rations",
+      "name": "精致口粮",
+      "role": "city_consume",
+      "profession": "agri_bio",
+      "demand_category": "daily_life",
+      "wealth_tier": 3,
+      "step_depth": 3,
+      "volume": 0.6,
+      "mass": 0.6,
+      "base_demand_per_1k": 2.2,
+      "tags": [
+        "food"
+      ],
+      "ref_price": 7.43
+    },
+    {
+      "id": "adv_clothing",
+      "name": "高级衣物",
+      "role": "city_consume",
+      "profession": "agri_bio",
+      "demand_category": "daily_life",
+      "wealth_tier": 4,
+      "step_depth": 3,
+      "volume": 0.7,
+      "mass": 0.4,
+      "base_demand_per_1k": 1.6,
+      "tags": [
+        "clothing"
+      ],
+      "ref_price": 16.64
+    },
+    {
+      "id": "hazmat_suit",
+      "name": "防护服",
+      "role": "city_consume",
+      "profession": "env_recycle",
+      "demand_category": "env_support",
+      "wealth_tier": 4,
+      "step_depth": 3,
+      "volume": 1.0,
+      "mass": 1.2,
+      "base_demand_per_1k": 1.4,
+      "tags": [
+        "clothing",
+        "safety"
+      ],
+      "ref_price": 39.32
     },
     {
       "id": "ship_small",
-      "name": "小货船",
-      "role": "capital",
+      "name": "小型飞船",
+      "role": "ship",
       "profession": "mining_ind",
-      "demand_category": null,
-      "wealth_tier": 1,
-      "step_depth": 3,
-      "volume": 25.0,
+      "demand_category": "infra_tools",
+      "wealth_tier": 5,
+      "step_depth": 4,
+      "volume": 20.0,
       "mass": 30.0,
-      "ref_price": 580.0,
       "base_demand_per_1k": 0.0,
-      "tags": ["ship"]
+      "deployable_ship_size": "small",
+      "tags": [
+        "ship"
+      ],
+      "ref_price": 790.72
     },
     {
       "id": "ship_medium",
-      "name": "中货船",
-      "role": "capital",
+      "name": "中型飞船",
+      "role": "ship",
       "profession": "mining_ind",
-      "demand_category": null,
-      "wealth_tier": 1,
-      "step_depth": 3,
-      "volume": 60.0,
+      "demand_category": "infra_tools",
+      "wealth_tier": 5,
+      "step_depth": 4,
+      "volume": 50.0,
       "mass": 80.0,
-      "ref_price": 1650.0,
       "base_demand_per_1k": 0.0,
-      "tags": ["ship"]
+      "deployable_ship_size": "medium",
+      "tags": [
+        "ship"
+      ],
+      "ref_price": 1720.33
     },
     {
       "id": "ship_large",
-      "name": "大货船",
-      "role": "capital",
+      "name": "大型飞船",
+      "role": "ship",
       "profession": "mining_ind",
-      "demand_category": null,
-      "wealth_tier": 1,
+      "demand_category": "infra_tools",
+      "wealth_tier": 5,
       "step_depth": 4,
-      "volume": 140.0,
+      "volume": 120.0,
       "mass": 200.0,
-      "ref_price": 4600.0,
       "base_demand_per_1k": 0.0,
-      "tags": ["ship"]
+      "deployable_ship_size": "large",
+      "tags": [
+        "ship"
+      ],
+      "ref_price": 3354.05
+    },
+    {
+      "id": "civil_ship",
+      "name": "民用飞船",
+      "role": "city_consume",
+      "profession": "mining_ind",
+      "demand_category": "infra_tools",
+      "wealth_tier": 5,
+      "step_depth": 4,
+      "volume": 35.0,
+      "mass": 50.0,
+      "base_demand_per_1k": 0.35,
+      "tags": [
+        "ship",
+        "civil"
+      ],
+      "ref_price": 1067.12
+    },
+    {
+      "id": "luxury_rations",
+      "name": "奢侈口粮",
+      "role": "city_consume",
+      "profession": "agri_bio",
+      "demand_category": "daily_life",
+      "wealth_tier": 5,
+      "step_depth": 4,
+      "volume": 0.7,
+      "mass": 0.6,
+      "base_demand_per_1k": 1.0,
+      "tags": [
+        "food",
+        "luxury"
+      ],
+      "ref_price": 31.22
     }
   ],
   "buildings": [
     {
-      "id": "power_water_station",
-      "name": "能源水站",
-      "profession": "env_recycle",
+      "id": "mining_t1",
+      "name": "地质采掘站",
+      "tier": 1,
+      "profession": "mining_ind",
       "slots_used": 1,
-      "build_ticks": 10,
+      "build_ticks": 20,
       "standby_power": 0,
-      "build_cost": [{ "item": "building_mat", "qty": 140 }],
-      "description": "集成光伏发电、燃料发电、采水、电解制氧与合成燃料。"
+      "build_cost": [
+        {
+          "item": "building_mat",
+          "qty": 100
+        }
+      ],
+      "description": "T1 采掘设施，开采金属矿物、稀有金属与石质矿石。"
     },
     {
-      "id": "recycling_plant",
-      "name": "生态回收中心",
+      "id": "fluid_rig_t1",
+      "name": "流体抽采站",
+      "tier": 1,
       "profession": "env_recycle",
       "slots_used": 1,
-      "build_ticks": 16,
-      "standby_power": 1,
+      "build_ticks": 20,
+      "standby_power": 0,
       "build_cost": [
-        { "item": "building_mat", "qty": 200 },
-        { "item": "steel", "qty": 100 }
+        {
+          "item": "building_mat",
+          "qty": 110
+        }
       ],
-      "description": "处理城市废料赚清运凭证，并副产净水、生物纤维与矿石。"
+      "description": "T1 抽采设施，抽取原油与富集氢气。"
     },
     {
-      "id": "bio_greenhouse",
-      "name": "生态温室",
+      "id": "hydro_station_t1",
+      "name": "水文采集站",
+      "tier": 1,
+      "profession": "env_recycle",
+      "slots_used": 1,
+      "build_ticks": 15,
+      "standby_power": 0,
+      "build_cost": [
+        {
+          "item": "building_mat",
+          "qty": 80
+        }
+      ],
+      "description": "T1 集水设施，稳定采集地表与冰层淡水资源。"
+    },
+    {
+      "id": "bio_farm_t1",
+      "name": "生态农牧园",
+      "tier": 1,
       "profession": "agri_bio",
       "slots_used": 1,
-      "build_ticks": 10,
-      "standby_power": 1,
-      "build_cost": [{ "item": "building_mat", "qty": 140 }],
-      "description": "培育生物作物并裂解高碳生物纤维。"
-    },
-    {
-      "id": "consumer_workshop",
-      "name": "生活消费工坊",
-      "profession": "agri_bio",
-      "slots_used": 1,
-      "build_ticks": 16,
-      "standby_power": 1,
+      "build_ticks": 25,
+      "standby_power": 0,
       "build_cost": [
-        { "item": "building_mat", "qty": 200 },
-        { "item": "steel", "qty": 120 }
+        {
+          "item": "building_mat",
+          "qty": 95
+        }
       ],
-      "description": "生产基础口粮、营养饮料与基础衣物。"
+      "description": "T1 农牧设施，培育粮食作物、生产作物与畜牧肉类。"
     },
     {
-      "id": "mine_smelter",
-      "name": "矿业冶炼厂",
+      "id": "power_t2",
+      "name": "基础能源站",
+      "tier": 2,
+      "profession": "env_recycle",
+      "slots_used": 1,
+      "build_ticks": 45,
+      "standby_power": 0,
+      "tags": [
+        "power"
+      ],
+      "build_cost": [
+        {
+          "item": "building_mat",
+          "qty": 160
+        },
+        {
+          "item": "smelted_metal",
+          "qty": 25
+        }
+      ],
+      "description": "T2 能源设施，支持零原料光伏供电与高功率燃料发电。"
+    },
+    {
+      "id": "refinery_t2",
+      "name": "初级精炼厂",
+      "tier": 2,
       "profession": "mining_ind",
       "slots_used": 1,
-      "build_ticks": 18,
+      "build_ticks": 50,
       "standby_power": 1,
       "build_cost": [
-        { "item": "building_mat", "qty": 220 },
-        { "item": "steel", "qty": 140 }
+        {
+          "item": "building_mat",
+          "qty": 180
+        },
+        {
+          "item": "smelted_metal",
+          "qty": 20
+        }
       ],
-      "description": "开采基础矿石并支持碳还原/纯电弧双工艺炼钢。"
+      "description": "T2 冶炼精炼设施，将原矿加工为冶炼金属与精炼矿石。"
     },
     {
-      "id": "infra_factory",
-      "name": "结构与日用厂",
-      "profession": "mining_ind",
+      "id": "chem_t2",
+      "name": "基础化工厂",
+      "tier": 2,
+      "profession": "env_recycle",
       "slots_used": 1,
-      "build_ticks": 18,
+      "build_ticks": 55,
       "standby_power": 1,
       "build_cost": [
-        { "item": "building_mat", "qty": 240 },
-        { "item": "steel", "qty": 160 }
+        {
+          "item": "building_mat",
+          "qty": 185
+        },
+        {
+          "item": "smelted_metal",
+          "qty": 30
+        }
       ],
-      "description": "生产结构建材与日用工具(兼维修件)。"
+      "description": "T2 化工设施，生产基础化工、工业气体、燃料、合成纤维与农业肥料。"
     },
     {
-      "id": "shipyard",
-      "name": "轨道船坞",
+      "id": "prefab_t2",
+      "name": "初级构件厂",
+      "tier": 2,
       "profession": "mining_ind",
       "slots_used": 1,
-      "build_ticks": 30,
+      "build_ticks": 45,
+      "standby_power": 1,
+      "build_cost": [
+        {
+          "item": "building_mat",
+          "qty": 150
+        },
+        {
+          "item": "refined_ore",
+          "qty": 25
+        }
+      ],
+      "description": "T2 初级加工厂，生产结构建材与天然纤维原料。"
+    },
+    {
+      "id": "recycling_t2",
+      "name": "资源再生中心",
+      "tier": 2,
+      "profession": "env_recycle",
+      "slots_used": 1,
+      "build_ticks": 60,
+      "standby_power": 1,
+      "build_cost": [
+        {
+          "item": "building_mat",
+          "qty": 190
+        },
+        {
+          "item": "smelted_metal",
+          "qty": 35
+        }
+      ],
+      "description": "T2 环保再生设施，处理城市污水、垃圾与建筑废料并回收可用物资。"
+    },
+    {
+      "id": "materials_t3",
+      "name": "特种材料厂",
+      "tier": 3,
+      "profession": "mining_ind",
+      "slots_used": 2,
+      "build_ticks": 110,
       "standby_power": 2,
       "build_cost": [
-        { "item": "building_mat", "qty": 400 },
-        { "item": "steel", "qty": 300 },
-        { "item": "daily_goods", "qty": 120 }
+        {
+          "item": "building_mat",
+          "qty": 260
+        },
+        {
+          "item": "smelted_metal",
+          "qty": 70
+        },
+        {
+          "item": "basic_chem",
+          "qty": 40
+        }
       ],
-      "description": "建造星际运输货船。"
+      "description": "T3 特种材料设施，生产合金、化工制品、冷却液与高级建材。"
+    },
+    {
+      "id": "assembly_t3",
+      "name": "通用机电厂",
+      "tier": 3,
+      "profession": "mining_ind",
+      "slots_used": 2,
+      "build_ticks": 130,
+      "standby_power": 2,
+      "build_cost": [
+        {
+          "item": "building_mat",
+          "qty": 280
+        },
+        {
+          "item": "smelted_metal",
+          "qty": 85
+        },
+        {
+          "item": "basic_chem",
+          "qty": 35
+        }
+      ],
+      "description": "T3 机电装配设施，制造机械元件、电子元件与飞船/工厂通用维修件。"
+    },
+    {
+      "id": "food_t3",
+      "name": "食品饮料工坊",
+      "tier": 3,
+      "profession": "agri_bio",
+      "slots_used": 1,
+      "build_ticks": 100,
+      "standby_power": 1,
+      "build_cost": [
+        {
+          "item": "building_mat",
+          "qty": 220
+        },
+        {
+          "item": "smelted_metal",
+          "qty": 45
+        },
+        {
+          "item": "basic_chem",
+          "qty": 25
+        }
+      ],
+      "description": "T3 食品加工设施，制作简单口粮、饮料与酿造酒类。"
+    },
+    {
+      "id": "consumer_t3",
+      "name": "轻工消费厂",
+      "tier": 3,
+      "profession": "agri_bio",
+      "slots_used": 1,
+      "build_ticks": 120,
+      "standby_power": 1,
+      "build_cost": [
+        {
+          "item": "building_mat",
+          "qty": 240
+        },
+        {
+          "item": "smelted_metal",
+          "qty": 50
+        },
+        {
+          "item": "basic_chem",
+          "qty": 35
+        }
+      ],
+      "description": "T3 轻工制造设施，生产基础衣物与医疗物品。"
+    },
+    {
+      "id": "hightech_t4",
+      "name": "高精科技工坊",
+      "tier": 4,
+      "profession": "mining_ind",
+      "slots_used": 2,
+      "build_ticks": 260,
+      "standby_power": 3,
+      "build_cost": [
+        {
+          "item": "adv_building_mat",
+          "qty": 140
+        },
+        {
+          "item": "alloy",
+          "qty": 90
+        },
+        {
+          "item": "mech_part",
+          "qty": 60
+        },
+        {
+          "item": "elec_part",
+          "qty": 60
+        }
+      ],
+      "description": "T4 高精尖制造设施，生产芯片、复合材料、精密仪器、计算机与高性能燃料。"
+    },
+    {
+      "id": "lifesupport_t4",
+      "name": "高端生活制造厂",
+      "tier": 4,
+      "profession": "agri_bio",
+      "slots_used": 2,
+      "build_ticks": 220,
+      "standby_power": 2,
+      "build_cost": [
+        {
+          "item": "adv_building_mat",
+          "qty": 120
+        },
+        {
+          "item": "alloy",
+          "qty": 70
+        },
+        {
+          "item": "mech_part",
+          "qty": 45
+        },
+        {
+          "item": "chem_product",
+          "qty": 50
+        }
+      ],
+      "description": "T4 高端民生设施，制造维生设备、精致口粮、高级衣物与防护服。"
+    },
+    {
+      "id": "ship_mod_t4",
+      "name": "航天模组厂",
+      "tier": 4,
+      "profession": "mining_ind",
+      "slots_used": 2,
+      "build_ticks": 300,
+      "standby_power": 3,
+      "build_cost": [
+        {
+          "item": "adv_building_mat",
+          "qty": 160
+        },
+        {
+          "item": "alloy",
+          "qty": 110
+        },
+        {
+          "item": "mech_part",
+          "qty": 75
+        },
+        {
+          "item": "elec_part",
+          "qty": 55
+        }
+      ],
+      "description": "T4 航天模块制造设施，生产飞船框架、动力推进、仓储与控制模组。"
+    },
+    {
+      "id": "shipyard_t5",
+      "name": "轨道总装船坞",
+      "tier": 5,
+      "profession": "mining_ind",
+      "slots_used": 3,
+      "build_ticks": 560,
+      "standby_power": 5,
+      "build_cost": [
+        {
+          "item": "adv_building_mat",
+          "qty": 260
+        },
+        {
+          "item": "composite",
+          "qty": 120
+        },
+        {
+          "item": "chip",
+          "qty": 80
+        },
+        {
+          "item": "precision_inst",
+          "qty": 60
+        },
+        {
+          "item": "ship_frame",
+          "qty": 20
+        }
+      ],
+      "description": "T5 终极总装船坞，总装小/中/大型货运飞船与民用飞船。"
+    },
+    {
+      "id": "luxury_t5",
+      "name": "顶级奢华工坊",
+      "tier": 5,
+      "profession": "agri_bio",
+      "slots_used": 2,
+      "build_ticks": 420,
+      "standby_power": 3,
+      "build_cost": [
+        {
+          "item": "adv_building_mat",
+          "qty": 200
+        },
+        {
+          "item": "composite",
+          "qty": 80
+        },
+        {
+          "item": "precision_inst",
+          "qty": 45
+        },
+        {
+          "item": "life_support",
+          "qty": 20
+        }
+      ],
+      "description": "T5 顶奢消费品工坊，制作面向高等级都市的奢侈口粮。"
     },
     {
       "id": "warehouse",
       "name": "地面仓库",
+      "tier": 1,
       "profession": "mining_ind",
       "slots_used": 1,
-      "build_ticks": 12,
+      "build_ticks": 20,
       "standby_power": 0,
+      "storage_bonus": 20000,
       "build_cost": [
-        { "item": "building_mat", "qty": 160 },
-        { "item": "steel", "qty": 80 }
+        {
+          "item": "building_mat",
+          "qty": 120
+        }
       ],
-      "description": "扩展行星地面仓储容量，每座额外增加 20,000 单位库存上限。"
+      "description": "扩容基地地面仓储上限（每座 +20,000 空间）。"
     }
   ],
   "recipes": [
     {
+      "id": "mine_metal_ore",
+      "name": "开采金属矿物",
+      "building_id": "mining_t1",
+      "tier": 1,
+      "cycle_ticks": 10,
+      "power_cost": 4,
+      "labor_cost": 12.0,
+      "inputs": [],
+      "outputs": [
+        {
+          "item": "metal_ore",
+          "qty": 45
+        }
+      ],
+      "enabled": true,
+      "notes": "T1 基础采掘"
+    },
+    {
+      "id": "mine_rare_metal",
+      "name": "开采稀有金属",
+      "building_id": "mining_t1",
+      "tier": 1,
+      "cycle_ticks": 10,
+      "power_cost": 5,
+      "labor_cost": 16.0,
+      "inputs": [],
+      "outputs": [
+        {
+          "item": "rare_metal",
+          "qty": 20
+        }
+      ],
+      "enabled": true,
+      "notes": "T1 稀有矿脉"
+    },
+    {
+      "id": "mine_stone_ore",
+      "name": "开采矿石",
+      "building_id": "mining_t1",
+      "tier": 1,
+      "cycle_ticks": 10,
+      "power_cost": 3,
+      "labor_cost": 10.0,
+      "inputs": [],
+      "outputs": [
+        {
+          "item": "stone_ore",
+          "qty": 50
+        }
+      ],
+      "enabled": true,
+      "notes": "T1 石质矿脉"
+    },
+    {
+      "id": "pump_crude_oil",
+      "name": "抽取原油",
+      "building_id": "fluid_rig_t1",
+      "tier": 1,
+      "cycle_ticks": 10,
+      "power_cost": 4,
+      "labor_cost": 13.0,
+      "inputs": [],
+      "outputs": [
+        {
+          "item": "crude_oil",
+          "qty": 40
+        }
+      ],
+      "enabled": true,
+      "notes": "T1 油田抽采"
+    },
+    {
+      "id": "extract_hydrogen",
+      "name": "富集氢气",
+      "building_id": "fluid_rig_t1",
+      "tier": 1,
+      "cycle_ticks": 10,
+      "power_cost": 5,
+      "labor_cost": 14.0,
+      "inputs": [],
+      "outputs": [
+        {
+          "item": "hydrogen",
+          "qty": 40
+        }
+      ],
+      "enabled": true,
+      "notes": "T1 气井抽取"
+    },
+    {
+      "id": "collect_water",
+      "name": "采集淡水",
+      "building_id": "hydro_station_t1",
+      "tier": 1,
+      "cycle_ticks": 10,
+      "power_cost": 2,
+      "labor_cost": 8.0,
+      "inputs": [],
+      "outputs": [
+        {
+          "item": "water",
+          "qty": 60
+        }
+      ],
+      "enabled": true,
+      "notes": "T1 地表取水"
+    },
+    {
+      "id": "grow_food_crop",
+      "name": "种植粮食作物",
+      "building_id": "bio_farm_t1",
+      "tier": 1,
+      "cycle_ticks": 10,
+      "power_cost": 2,
+      "labor_cost": 10.0,
+      "inputs": [
+        {
+          "item": "water",
+          "qty": 12
+        }
+      ],
+      "outputs": [
+        {
+          "item": "food_crop",
+          "qty": 45
+        }
+      ],
+      "enabled": true,
+      "notes": "T1 农业种植"
+    },
+    {
+      "id": "grow_ind_crop",
+      "name": "种植生产作物",
+      "building_id": "bio_farm_t1",
+      "tier": 1,
+      "cycle_ticks": 10,
+      "power_cost": 2,
+      "labor_cost": 10.0,
+      "inputs": [
+        {
+          "item": "water",
+          "qty": 10
+        }
+      ],
+      "outputs": [
+        {
+          "item": "ind_crop",
+          "qty": 45
+        }
+      ],
+      "enabled": true,
+      "notes": "T1 经济作物"
+    },
+    {
+      "id": "raise_livestock",
+      "name": "生态畜牧产肉",
+      "building_id": "bio_farm_t1",
+      "tier": 1,
+      "cycle_ticks": 10,
+      "power_cost": 3,
+      "labor_cost": 14.0,
+      "inputs": [
+        {
+          "item": "food_crop",
+          "qty": 12
+        },
+        {
+          "item": "water",
+          "qty": 10
+        }
+      ],
+      "outputs": [
+        {
+          "item": "meat",
+          "qty": 30
+        }
+      ],
+      "enabled": true,
+      "notes": "T1 牧场养殖"
+    },
+    {
       "id": "solar_power",
       "name": "光伏直发电力",
-      "building_id": "power_water_station",
-      "tier": 1,
-      "cycle_ticks": 2,
+      "building_id": "power_t2",
+      "tier": 2,
+      "cycle_ticks": 15,
       "power_cost": 0,
-      "labor_cost": 4.0,
+      "labor_cost": 14.0,
       "inputs": [],
-      "outputs": [{ "item": "power", "qty": 12 }],
+      "outputs": [
+        {
+          "item": "power",
+          "qty": 90
+        }
+      ],
       "enabled": true,
       "notes": "零原料基础供电"
     },
     {
       "id": "fuel_power",
-      "name": "燃料高功率发电",
-      "building_id": "power_water_station",
-      "tier": 1,
-      "cycle_ticks": 2,
+      "name": "燃料高效发电",
+      "building_id": "power_t2",
+      "tier": 2,
+      "cycle_ticks": 15,
       "power_cost": 0,
-      "labor_cost": 4.0,
-      "inputs": [{ "item": "fuel", "qty": 1 }],
-      "outputs": [{ "item": "power", "qty": 28 }],
-      "enabled": true,
-      "notes": "远暗星高功率发电路线"
-    },
-    {
-      "id": "extract_water",
-      "name": "冰水冷凝提取",
-      "building_id": "power_water_station",
-      "tier": 1,
-      "cycle_ticks": 2,
-      "power_cost": 2,
-      "labor_cost": 4.0,
-      "inputs": [],
-      "outputs": [{ "item": "water", "qty": 12 }],
-      "enabled": true,
-      "notes": "大宗基础水源"
-    },
-    {
-      "id": "split_oxygen",
-      "name": "电解制氧",
-      "building_id": "power_water_station",
-      "tier": 1,
-      "cycle_ticks": 2,
-      "power_cost": 4,
-      "labor_cost": 4.0,
-      "inputs": [{ "item": "water", "qty": 4 }],
-      "outputs": [{ "item": "oxygen", "qty": 12 }],
-      "enabled": true,
-      "notes": "简单高吞吐星球维生氧"
-    },
-    {
-      "id": "synth_fuel",
-      "name": "碳氢推进燃料",
-      "building_id": "power_water_station",
-      "tier": 1,
-      "cycle_ticks": 3,
-      "power_cost": 4,
-      "labor_cost": 6.0,
-      "inputs": [{ "item": "water", "qty": 4 }, { "item": "bio_fiber", "qty": 1 }],
-      "outputs": [{ "item": "fuel", "qty": 6 }],
-      "enabled": true,
-      "notes": "吃农业生物纤维省电合成燃料"
-    },
-    {
-      "id": "synth_fuel_elec",
-      "name": "纯电解制燃料",
-      "building_id": "power_water_station",
-      "tier": 1,
-      "cycle_ticks": 3,
-      "power_cost": 8,
-      "labor_cost": 6.0,
-      "inputs": [{ "item": "water", "qty": 5 }],
-      "outputs": [{ "item": "fuel", "qty": 6 }],
-      "enabled": true,
-      "notes": "不依赖纤维的抗断供燃料备选"
-    },
-    {
-      "id": "recycle_waste",
-      "name": "城市垃圾再生处理",
-      "building_id": "recycling_plant",
-      "tier": 1,
-      "cycle_ticks": 3,
-      "power_cost": 3,
-      "labor_cost": 6.0,
-      "inputs": [{ "item": "waste", "qty": 8 }],
+      "labor_cost": 18.0,
+      "inputs": [
+        {
+          "item": "fuel",
+          "qty": 15
+        }
+      ],
       "outputs": [
-        { "item": "disposal_cert", "qty": 6 },
-        { "item": "water", "qty": 3 },
-        { "item": "bio_fiber", "qty": 1 },
-        { "item": "ore", "qty": 1 }
+        {
+          "item": "power",
+          "qty": 220
+        }
       ],
       "enabled": true,
-      "notes": "消耗城市垃圾赚消纳凭证，并副产水、纤维与再生矿石"
+      "notes": "高功率稳定供电"
     },
     {
-      "id": "grow_crop",
-      "name": "水培作物培育",
-      "building_id": "bio_greenhouse",
-      "tier": 1,
-      "cycle_ticks": 3,
-      "power_cost": 2,
-      "labor_cost": 6.0,
-      "inputs": [{ "item": "water", "qty": 4 }],
-      "outputs": [{ "item": "bio_crop", "qty": 12 }],
-      "enabled": true,
-      "notes": "农业上游原料"
-    },
-    {
-      "id": "crack_bio_fiber",
-      "name": "高碳作物裂解纤维",
-      "building_id": "bio_greenhouse",
-      "tier": 1,
-      "cycle_ticks": 3,
-      "power_cost": 2,
-      "labor_cost": 4.0,
-      "inputs": [{ "item": "bio_crop", "qty": 5 }],
-      "outputs": [{ "item": "bio_fiber", "qty": 6 }],
-      "enabled": true,
-      "notes": "打通农业轻纺与冶金炼钢的跨界中间品"
-    },
-    {
-      "id": "make_rations",
-      "name": "基础口粮压制",
-      "building_id": "consumer_workshop",
-      "tier": 1,
-      "cycle_ticks": 2,
-      "power_cost": 2,
-      "labor_cost": 5.0,
-      "inputs": [{ "item": "bio_crop", "qty": 4 }, { "item": "water", "qty": 2 }],
-      "outputs": [{ "item": "rations", "qty": 12 }],
-      "enabled": true,
-      "notes": "星球大宗刚需口粮"
-    },
-    {
-      "id": "brew_beverage",
-      "name": "营养饮料罐装",
-      "building_id": "consumer_workshop",
-      "tier": 1,
-      "cycle_ticks": 3,
-      "power_cost": 3,
-      "labor_cost": 8.0,
+      "id": "smelt_metal",
+      "name": "金属矿物冶炼",
+      "building_id": "refinery_t2",
+      "tier": 2,
+      "cycle_ticks": 16,
+      "power_cost": 8,
+      "labor_cost": 20.0,
       "inputs": [
-        { "item": "bio_crop", "qty": 4 },
-        { "item": "water", "qty": 6 },
-        { "item": "steel", "qty": 1 }
+        {
+          "item": "metal_ore",
+          "qty": 32
+        }
       ],
-      "outputs": [{ "item": "beverage", "qty": 12 }],
+      "outputs": [
+        {
+          "item": "smelted_metal",
+          "qty": 24
+        }
+      ],
       "enabled": true,
-      "notes": "跨职业吃重工金属罐装的进阶饮品"
+      "notes": "T2 金属冶炼"
     },
     {
-      "id": "sew_clothing",
-      "name": "基础衣物缝制",
-      "building_id": "consumer_workshop",
-      "tier": 1,
-      "cycle_ticks": 3,
-      "power_cost": 3,
-      "labor_cost": 10.0,
+      "id": "refine_stone",
+      "name": "矿石精炼提纯",
+      "building_id": "refinery_t2",
+      "tier": 2,
+      "cycle_ticks": 16,
+      "power_cost": 7,
+      "labor_cost": 18.0,
       "inputs": [
-        { "item": "bio_fiber", "qty": 5 },
-        { "item": "water", "qty": 2 },
-        { "item": "daily_goods", "qty": 1 }
+        {
+          "item": "stone_ore",
+          "qty": 30
+        }
       ],
-      "outputs": [{ "item": "clothing", "qty": 10 }],
+      "outputs": [
+        {
+          "item": "refined_ore",
+          "qty": 24
+        }
+      ],
       "enabled": true,
-      "notes": "跨职业吃重工日用五金配件的进阶服装"
+      "notes": "T2 矿石精炼"
     },
     {
-      "id": "mine_ore",
-      "name": "深井矿石开采",
-      "building_id": "mine_smelter",
-      "tier": 1,
-      "cycle_ticks": 2,
-      "power_cost": 3,
-      "labor_cost": 6.0,
-      "inputs": [],
-      "outputs": [{ "item": "ore", "qty": 10 }],
+      "id": "make_basic_chem",
+      "name": "原油裂解化工",
+      "building_id": "chem_t2",
+      "tier": 2,
+      "cycle_ticks": 18,
+      "power_cost": 8,
+      "labor_cost": 22.0,
+      "inputs": [
+        {
+          "item": "crude_oil",
+          "qty": 24
+        },
+        {
+          "item": "water",
+          "qty": 12
+        }
+      ],
+      "outputs": [
+        {
+          "item": "basic_chem",
+          "qty": 28
+        }
+      ],
       "enabled": true,
-      "notes": "重工上游矿源"
+      "notes": "T2 基础化工"
     },
     {
-      "id": "steel_carbon",
-      "name": "碳还原炼钢",
-      "building_id": "mine_smelter",
-      "tier": 1,
-      "cycle_ticks": 3,
-      "power_cost": 3,
-      "labor_cost": 8.0,
-      "inputs": [{ "item": "ore", "qty": 6 }, { "item": "bio_fiber", "qty": 3 }],
-      "outputs": [{ "item": "steel", "qty": 8 }],
+      "id": "make_ind_gas",
+      "name": "工业气体分离",
+      "building_id": "chem_t2",
+      "tier": 2,
+      "cycle_ticks": 16,
+      "power_cost": 7,
+      "labor_cost": 18.0,
+      "inputs": [
+        {
+          "item": "hydrogen",
+          "qty": 20
+        },
+        {
+          "item": "water",
+          "qty": 10
+        }
+      ],
+      "outputs": [
+        {
+          "item": "ind_gas",
+          "qty": 28
+        }
+      ],
       "enabled": true,
-      "notes": "跨职业向农业买生物纤维的高效省电炼钢"
+      "notes": "T2 气体合成"
     },
     {
-      "id": "steel_electric",
-      "name": "纯电弧炉炼钢",
-      "building_id": "mine_smelter",
-      "tier": 1,
-      "cycle_ticks": 3,
-      "power_cost": 12,
-      "labor_cost": 8.0,
-      "inputs": [{ "item": "ore", "qty": 6 }],
-      "outputs": [{ "item": "steel", "qty": 8 }],
+      "id": "refine_fuel",
+      "name": "标准燃料炼制",
+      "building_id": "chem_t2",
+      "tier": 2,
+      "cycle_ticks": 16,
+      "power_cost": 6,
+      "labor_cost": 20.0,
+      "inputs": [
+        {
+          "item": "crude_oil",
+          "qty": 20
+        },
+        {
+          "item": "hydrogen",
+          "qty": 14
+        }
+      ],
+      "outputs": [
+        {
+          "item": "fuel",
+          "qty": 30
+        }
+      ],
       "enabled": true,
-      "notes": "不依赖纤维的抗断供替代炼钢"
+      "notes": "T2 飞船与发电燃料"
+    },
+    {
+      "id": "make_synth_fiber",
+      "name": "合成纤维纺丝",
+      "building_id": "chem_t2",
+      "tier": 2,
+      "cycle_ticks": 18,
+      "power_cost": 8,
+      "labor_cost": 22.0,
+      "inputs": [
+        {
+          "item": "basic_chem",
+          "qty": 16
+        },
+        {
+          "item": "hydrogen",
+          "qty": 10
+        }
+      ],
+      "outputs": [
+        {
+          "item": "synth_fiber",
+          "qty": 24
+        }
+      ],
+      "enabled": true,
+      "notes": "T2 化纤合成"
+    },
+    {
+      "id": "make_fertilizer",
+      "name": "农业肥料合成",
+      "building_id": "chem_t2",
+      "tier": 2,
+      "cycle_ticks": 18,
+      "power_cost": 6,
+      "labor_cost": 18.0,
+      "inputs": [
+        {
+          "item": "ind_gas",
+          "qty": 14
+        },
+        {
+          "item": "refined_ore",
+          "qty": 10
+        }
+      ],
+      "outputs": [
+        {
+          "item": "fertilizer",
+          "qty": 26
+        }
+      ],
+      "enabled": true,
+      "notes": "T2 农用化肥"
+    },
+    {
+      "id": "process_natural_fiber",
+      "name": "天然纤维初加工",
+      "building_id": "prefab_t2",
+      "tier": 2,
+      "cycle_ticks": 15,
+      "power_cost": 4,
+      "labor_cost": 15.0,
+      "inputs": [
+        {
+          "item": "ind_crop",
+          "qty": 28
+        }
+      ],
+      "outputs": [
+        {
+          "item": "natural_fiber",
+          "qty": 26
+        }
+      ],
+      "enabled": true,
+      "notes": "T2 作物脱胶纺线"
     },
     {
       "id": "cast_building_mat",
-      "name": "结构建材浇筑",
-      "building_id": "infra_factory",
-      "tier": 1,
-      "cycle_ticks": 3,
-      "power_cost": 3,
-      "labor_cost": 8.0,
-      "inputs": [{ "item": "ore", "qty": 5 }, { "item": "steel", "qty": 3 }],
-      "outputs": [{ "item": "building_mat", "qty": 10 }],
+      "name": "预制结构建材",
+      "building_id": "prefab_t2",
+      "tier": 2,
+      "cycle_ticks": 16,
+      "power_cost": 6,
+      "labor_cost": 18.0,
+      "inputs": [
+        {
+          "item": "refined_ore",
+          "qty": 18
+        },
+        {
+          "item": "smelted_metal",
+          "qty": 10
+        }
+      ],
+      "outputs": [
+        {
+          "item": "building_mat",
+          "qty": 36
+        }
+      ],
       "enabled": true,
-      "notes": "建厂耗材与星球扩建刚需"
+      "notes": "T2 基建建材"
     },
     {
-      "id": "craft_daily_goods",
-      "name": "日用五金制造",
-      "building_id": "infra_factory",
-      "tier": 1,
-      "cycle_ticks": 3,
-      "power_cost": 3,
-      "labor_cost": 10.0,
-      "inputs": [{ "item": "steel", "qty": 3 }, { "item": "bio_fiber", "qty": 2 }],
-      "outputs": [{ "item": "daily_goods", "qty": 10 }],
+      "id": "recycle_wastewater",
+      "name": "污水净化再生",
+      "building_id": "recycling_t2",
+      "tier": 2,
+      "cycle_ticks": 20,
+      "power_cost": 6,
+      "labor_cost": 18.0,
+      "inputs": [
+        {
+          "item": "wastewater",
+          "qty": 30
+        }
+      ],
+      "outputs": [
+        {
+          "item": "water",
+          "qty": 24
+        },
+        {
+          "item": "fertilizer",
+          "qty": 8
+        }
+      ],
       "enabled": true,
-      "notes": "卖给城市，同时作制衣五金与修船耗材"
+      "notes": "消纳城市污水并回收净水与肥料"
+    },
+    {
+      "id": "recycle_waste",
+      "name": "城市垃圾分选再生",
+      "building_id": "recycling_t2",
+      "tier": 2,
+      "cycle_ticks": 20,
+      "power_cost": 8,
+      "labor_cost": 22.0,
+      "inputs": [
+        {
+          "item": "waste",
+          "qty": 30
+        }
+      ],
+      "outputs": [
+        {
+          "item": "smelted_metal",
+          "qty": 10
+        },
+        {
+          "item": "basic_chem",
+          "qty": 10
+        }
+      ],
+      "enabled": true,
+      "notes": "消纳城市垃圾并回收金属与化工料"
+    },
+    {
+      "id": "recycle_const_scrap",
+      "name": "建筑废料破碎再生",
+      "building_id": "recycling_t2",
+      "tier": 2,
+      "cycle_ticks": 20,
+      "power_cost": 8,
+      "labor_cost": 20.0,
+      "inputs": [
+        {
+          "item": "const_scrap",
+          "qty": 24
+        }
+      ],
+      "outputs": [
+        {
+          "item": "building_mat",
+          "qty": 18
+        },
+        {
+          "item": "refined_ore",
+          "qty": 10
+        }
+      ],
+      "enabled": true,
+      "notes": "消纳城市建筑废料并再生建材"
+    },
+    {
+      "id": "forge_alloy",
+      "name": "特种合金熔铸",
+      "building_id": "materials_t3",
+      "tier": 3,
+      "cycle_ticks": 28,
+      "power_cost": 14,
+      "labor_cost": 36.0,
+      "inputs": [
+        {
+          "item": "smelted_metal",
+          "qty": 20
+        },
+        {
+          "item": "rare_metal",
+          "qty": 12
+        }
+      ],
+      "outputs": [
+        {
+          "item": "alloy",
+          "qty": 22
+        }
+      ],
+      "enabled": true,
+      "notes": "T3 高强度合金"
+    },
+    {
+      "id": "synth_chem_product",
+      "name": "精细化工合成",
+      "building_id": "materials_t3",
+      "tier": 3,
+      "cycle_ticks": 28,
+      "power_cost": 12,
+      "labor_cost": 32.0,
+      "inputs": [
+        {
+          "item": "basic_chem",
+          "qty": 20
+        },
+        {
+          "item": "ind_gas",
+          "qty": 12
+        }
+      ],
+      "outputs": [
+        {
+          "item": "chem_product",
+          "qty": 22
+        }
+      ],
+      "enabled": true,
+      "notes": "T3 化工制品"
+    },
+    {
+      "id": "blend_coolant",
+      "name": "工业冷却液调配",
+      "building_id": "materials_t3",
+      "tier": 3,
+      "cycle_ticks": 26,
+      "power_cost": 10,
+      "labor_cost": 28.0,
+      "inputs": [
+        {
+          "item": "water",
+          "qty": 20
+        },
+        {
+          "item": "basic_chem",
+          "qty": 14
+        },
+        {
+          "item": "ind_gas",
+          "qty": 8
+        }
+      ],
+      "outputs": [
+        {
+          "item": "coolant",
+          "qty": 26
+        }
+      ],
+      "enabled": true,
+      "notes": "T3 设备冷却液"
+    },
+    {
+      "id": "cast_adv_building_mat",
+      "name": "高级复合建材",
+      "building_id": "materials_t3",
+      "tier": 3,
+      "cycle_ticks": 30,
+      "power_cost": 14,
+      "labor_cost": 35.0,
+      "inputs": [
+        {
+          "item": "building_mat",
+          "qty": 24
+        },
+        {
+          "item": "alloy",
+          "qty": 10
+        },
+        {
+          "item": "chem_product",
+          "qty": 8
+        }
+      ],
+      "outputs": [
+        {
+          "item": "adv_building_mat",
+          "qty": 24
+        }
+      ],
+      "enabled": true,
+      "notes": "T3 高等建筑建材"
+    },
+    {
+      "id": "make_mech_part",
+      "name": "精密机械加工",
+      "building_id": "assembly_t3",
+      "tier": 3,
+      "cycle_ticks": 30,
+      "power_cost": 12,
+      "labor_cost": 34.0,
+      "inputs": [
+        {
+          "item": "smelted_metal",
+          "qty": 22
+        },
+        {
+          "item": "refined_ore",
+          "qty": 10
+        }
+      ],
+      "outputs": [
+        {
+          "item": "mech_part",
+          "qty": 24
+        }
+      ],
+      "enabled": true,
+      "notes": "T3 通用机械件"
+    },
+    {
+      "id": "make_elec_part",
+      "name": "电子元件装配",
+      "building_id": "assembly_t3",
+      "tier": 3,
+      "cycle_ticks": 32,
+      "power_cost": 14,
+      "labor_cost": 38.0,
+      "inputs": [
+        {
+          "item": "rare_metal",
+          "qty": 10
+        },
+        {
+          "item": "refined_ore",
+          "qty": 12
+        },
+        {
+          "item": "basic_chem",
+          "qty": 12
+        }
+      ],
+      "outputs": [
+        {
+          "item": "elec_part",
+          "qty": 24
+        }
+      ],
+      "enabled": true,
+      "notes": "T3 电子元器件"
+    },
+    {
+      "id": "make_repair_kit",
+      "name": "通用维修件装配",
+      "building_id": "assembly_t3",
+      "tier": 3,
+      "cycle_ticks": 30,
+      "power_cost": 12,
+      "labor_cost": 34.0,
+      "inputs": [
+        {
+          "item": "mech_part",
+          "qty": 12
+        },
+        {
+          "item": "elec_part",
+          "qty": 8
+        },
+        {
+          "item": "smelted_metal",
+          "qty": 10
+        }
+      ],
+      "outputs": [
+        {
+          "item": "repair_kit",
+          "qty": 20
+        }
+      ],
+      "enabled": true,
+      "notes": "T3 飞船与T3+工厂通用维修件"
+    },
+    {
+      "id": "cook_simple_rations",
+      "name": "制作简单口粮",
+      "building_id": "food_t3",
+      "tier": 3,
+      "cycle_ticks": 25,
+      "power_cost": 6,
+      "labor_cost": 24.0,
+      "inputs": [
+        {
+          "item": "food_crop",
+          "qty": 26
+        },
+        {
+          "item": "water",
+          "qty": 14
+        }
+      ],
+      "outputs": [
+        {
+          "item": "simple_rations",
+          "qty": 36
+        }
+      ],
+      "enabled": true,
+      "notes": "T3 民生口粮"
+    },
+    {
+      "id": "brew_beverage",
+      "name": "调配营养饮料",
+      "building_id": "food_t3",
+      "tier": 3,
+      "cycle_ticks": 25,
+      "power_cost": 6,
+      "labor_cost": 24.0,
+      "inputs": [
+        {
+          "item": "water",
+          "qty": 24
+        },
+        {
+          "item": "food_crop",
+          "qty": 16
+        }
+      ],
+      "outputs": [
+        {
+          "item": "beverage",
+          "qty": 34
+        }
+      ],
+      "enabled": true,
+      "notes": "T3 日用饮品"
+    },
+    {
+      "id": "distill_alcohol",
+      "name": "谷物酿造酒",
+      "building_id": "food_t3",
+      "tier": 3,
+      "cycle_ticks": 32,
+      "power_cost": 8,
+      "labor_cost": 30.0,
+      "inputs": [
+        {
+          "item": "food_crop",
+          "qty": 24
+        },
+        {
+          "item": "water",
+          "qty": 18
+        },
+        {
+          "item": "fertilizer",
+          "qty": 6
+        }
+      ],
+      "outputs": [
+        {
+          "item": "alcohol",
+          "qty": 24
+        }
+      ],
+      "enabled": true,
+      "notes": "T3 发酵蒸馏酒"
+    },
+    {
+      "id": "sew_basic_clothing",
+      "name": "缝制基础衣物",
+      "building_id": "consumer_t3",
+      "tier": 3,
+      "cycle_ticks": 26,
+      "power_cost": 6,
+      "labor_cost": 26.0,
+      "inputs": [
+        {
+          "item": "natural_fiber",
+          "qty": 18
+        },
+        {
+          "item": "synth_fiber",
+          "qty": 10
+        }
+      ],
+      "outputs": [
+        {
+          "item": "basic_clothing",
+          "qty": 28
+        }
+      ],
+      "enabled": true,
+      "notes": "T3 日用服装"
+    },
+    {
+      "id": "make_med_supply",
+      "name": "制备医疗物品",
+      "building_id": "consumer_t3",
+      "tier": 3,
+      "cycle_ticks": 30,
+      "power_cost": 10,
+      "labor_cost": 34.0,
+      "inputs": [
+        {
+          "item": "chem_product",
+          "qty": 10
+        },
+        {
+          "item": "ind_crop",
+          "qty": 16
+        },
+        {
+          "item": "water",
+          "qty": 10
+        }
+      ],
+      "outputs": [
+        {
+          "item": "med_supply",
+          "qty": 24
+        }
+      ],
+      "enabled": true,
+      "notes": "T3 医疗耗材"
+    },
+    {
+      "id": "process_tobacco_reserved",
+      "name": "烟草加工（预留）",
+      "building_id": "consumer_t3",
+      "tier": 3,
+      "cycle_ticks": 30,
+      "power_cost": 6,
+      "labor_cost": 25.0,
+      "inputs": [
+        {
+          "item": "ind_crop",
+          "qty": 20
+        }
+      ],
+      "outputs": [
+        {
+          "item": "tobacco",
+          "qty": 20
+        }
+      ],
+      "enabled": false,
+      "notes": "预留配方，暂不启用"
+    },
+    {
+      "id": "fab_chip",
+      "name": "光刻芯片制造",
+      "building_id": "hightech_t4",
+      "tier": 4,
+      "cycle_ticks": 52,
+      "power_cost": 24,
+      "labor_cost": 72.0,
+      "inputs": [
+        {
+          "item": "elec_part",
+          "qty": 18
+        },
+        {
+          "item": "rare_metal",
+          "qty": 12
+        },
+        {
+          "item": "coolant",
+          "qty": 10
+        },
+        {
+          "item": "ind_gas",
+          "qty": 10
+        }
+      ],
+      "outputs": [
+        {
+          "item": "chip",
+          "qty": 18
+        }
+      ],
+      "enabled": true,
+      "notes": "T4 核心计算芯片"
+    },
+    {
+      "id": "make_composite",
+      "name": "复合材料层压",
+      "building_id": "hightech_t4",
+      "tier": 4,
+      "cycle_ticks": 48,
+      "power_cost": 20,
+      "labor_cost": 64.0,
+      "inputs": [
+        {
+          "item": "alloy",
+          "qty": 14
+        },
+        {
+          "item": "synth_fiber",
+          "qty": 16
+        },
+        {
+          "item": "chem_product",
+          "qty": 12
+        }
+      ],
+      "outputs": [
+        {
+          "item": "composite",
+          "qty": 20
+        }
+      ],
+      "enabled": true,
+      "notes": "T4 航天结构复材"
+    },
+    {
+      "id": "make_precision_inst",
+      "name": "精密仪器校准",
+      "building_id": "hightech_t4",
+      "tier": 4,
+      "cycle_ticks": 54,
+      "power_cost": 22,
+      "labor_cost": 74.0,
+      "inputs": [
+        {
+          "item": "mech_part",
+          "qty": 16
+        },
+        {
+          "item": "elec_part",
+          "qty": 14
+        },
+        {
+          "item": "alloy",
+          "qty": 10
+        }
+      ],
+      "outputs": [
+        {
+          "item": "precision_inst",
+          "qty": 16
+        }
+      ],
+      "enabled": true,
+      "notes": "T4 精密测控仪器"
+    },
+    {
+      "id": "assemble_computer",
+      "name": "整机计算机装配",
+      "building_id": "hightech_t4",
+      "tier": 4,
+      "cycle_ticks": 56,
+      "power_cost": 22,
+      "labor_cost": 78.0,
+      "inputs": [
+        {
+          "item": "chip",
+          "qty": 10
+        },
+        {
+          "item": "elec_part",
+          "qty": 14
+        },
+        {
+          "item": "composite",
+          "qty": 8
+        }
+      ],
+      "outputs": [
+        {
+          "item": "computer",
+          "qty": 14
+        }
+      ],
+      "enabled": true,
+      "notes": "T4 民用与商用计算机"
+    },
+    {
+      "id": "refine_adv_fuel",
+      "name": "高性能燃料提纯",
+      "building_id": "hightech_t4",
+      "tier": 4,
+      "cycle_ticks": 46,
+      "power_cost": 18,
+      "labor_cost": 60.0,
+      "inputs": [
+        {
+          "item": "fuel",
+          "qty": 24
+        },
+        {
+          "item": "hydrogen",
+          "qty": 18
+        },
+        {
+          "item": "chem_product",
+          "qty": 10
+        }
+      ],
+      "outputs": [
+        {
+          "item": "adv_fuel",
+          "qty": 22
+        }
+      ],
+      "enabled": true,
+      "notes": "T4 深空推进剂"
+    },
+    {
+      "id": "build_life_support",
+      "name": "维生设备总装",
+      "building_id": "lifesupport_t4",
+      "tier": 4,
+      "cycle_ticks": 50,
+      "power_cost": 18,
+      "labor_cost": 66.0,
+      "inputs": [
+        {
+          "item": "mech_part",
+          "qty": 14
+        },
+        {
+          "item": "elec_part",
+          "qty": 12
+        },
+        {
+          "item": "coolant",
+          "qty": 12
+        },
+        {
+          "item": "ind_gas",
+          "qty": 10
+        }
+      ],
+      "outputs": [
+        {
+          "item": "life_support",
+          "qty": 16
+        }
+      ],
+      "enabled": true,
+      "notes": "T4 城市与舱室维生系统"
+    },
+    {
+      "id": "cook_fine_rations",
+      "name": "烹制精致口粮",
+      "building_id": "lifesupport_t4",
+      "tier": 4,
+      "cycle_ticks": 45,
+      "power_cost": 12,
+      "labor_cost": 54.0,
+      "inputs": [
+        {
+          "item": "simple_rations",
+          "qty": 18
+        },
+        {
+          "item": "meat",
+          "qty": 16
+        },
+        {
+          "item": "beverage",
+          "qty": 10
+        }
+      ],
+      "outputs": [
+        {
+          "item": "fine_rations",
+          "qty": 24
+        }
+      ],
+      "enabled": true,
+      "notes": "T4 高营养精致口粮"
+    },
+    {
+      "id": "sew_adv_clothing",
+      "name": "定制高级衣物",
+      "building_id": "lifesupport_t4",
+      "tier": 4,
+      "cycle_ticks": 46,
+      "power_cost": 14,
+      "labor_cost": 58.0,
+      "inputs": [
+        {
+          "item": "basic_clothing",
+          "qty": 16
+        },
+        {
+          "item": "synth_fiber",
+          "qty": 14
+        },
+        {
+          "item": "chem_product",
+          "qty": 8
+        }
+      ],
+      "outputs": [
+        {
+          "item": "adv_clothing",
+          "qty": 20
+        }
+      ],
+      "enabled": true,
+      "notes": "T4 高级功能服饰"
+    },
+    {
+      "id": "make_hazmat_suit",
+      "name": "防护服缝制",
+      "building_id": "lifesupport_t4",
+      "tier": 4,
+      "cycle_ticks": 52,
+      "power_cost": 16,
+      "labor_cost": 68.0,
+      "inputs": [
+        {
+          "item": "adv_clothing",
+          "qty": 10
+        },
+        {
+          "item": "composite",
+          "qty": 10
+        },
+        {
+          "item": "coolant",
+          "qty": 8
+        }
+      ],
+      "outputs": [
+        {
+          "item": "hazmat_suit",
+          "qty": 16
+        }
+      ],
+      "enabled": true,
+      "notes": "T4 工业与辐射防护服"
+    },
+    {
+      "id": "build_ship_frame",
+      "name": "焊接飞船框架",
+      "building_id": "ship_mod_t4",
+      "tier": 4,
+      "cycle_ticks": 58,
+      "power_cost": 26,
+      "labor_cost": 82.0,
+      "inputs": [
+        {
+          "item": "alloy",
+          "qty": 22
+        },
+        {
+          "item": "composite",
+          "qty": 14
+        },
+        {
+          "item": "mech_part",
+          "qty": 14
+        }
+      ],
+      "outputs": [
+        {
+          "item": "ship_frame",
+          "qty": 10
+        }
+      ],
+      "enabled": true,
+      "notes": "T4 飞船龙骨与舱体框架"
+    },
+    {
+      "id": "build_ship_thruster",
+      "name": "装配推进模组",
+      "building_id": "ship_mod_t4",
+      "tier": 4,
+      "cycle_ticks": 60,
+      "power_cost": 26,
+      "labor_cost": 86.0,
+      "inputs": [
+        {
+          "item": "alloy",
+          "qty": 18
+        },
+        {
+          "item": "mech_part",
+          "qty": 18
+        },
+        {
+          "item": "coolant",
+          "qty": 12
+        },
+        {
+          "item": "precision_inst",
+          "qty": 8
+        }
+      ],
+      "outputs": [
+        {
+          "item": "ship_thruster",
+          "qty": 10
+        }
+      ],
+      "enabled": true,
+      "notes": "T4 飞船动力推进模组"
+    },
+    {
+      "id": "build_ship_cargo_mod",
+      "name": "装配仓储模组",
+      "building_id": "ship_mod_t4",
+      "tier": 4,
+      "cycle_ticks": 54,
+      "power_cost": 20,
+      "labor_cost": 72.0,
+      "inputs": [
+        {
+          "item": "alloy",
+          "qty": 18
+        },
+        {
+          "item": "composite",
+          "qty": 12
+        },
+        {
+          "item": "mech_part",
+          "qty": 12
+        }
+      ],
+      "outputs": [
+        {
+          "item": "ship_cargo_mod",
+          "qty": 12
+        }
+      ],
+      "enabled": true,
+      "notes": "T4 飞船货舱模组"
+    },
+    {
+      "id": "build_ship_ctrl_mod",
+      "name": "装配控制模组",
+      "building_id": "ship_mod_t4",
+      "tier": 4,
+      "cycle_ticks": 60,
+      "power_cost": 24,
+      "labor_cost": 88.0,
+      "inputs": [
+        {
+          "item": "chip",
+          "qty": 12
+        },
+        {
+          "item": "precision_inst",
+          "qty": 10
+        },
+        {
+          "item": "elec_part",
+          "qty": 16
+        }
+      ],
+      "outputs": [
+        {
+          "item": "ship_ctrl_mod",
+          "qty": 10
+        }
+      ],
+      "enabled": true,
+      "notes": "T4 飞船航电控制模组"
     },
     {
       "id": "build_ship_small",
-      "name": "小货船建造",
-      "building_id": "shipyard",
-      "tier": 1,
-      "cycle_ticks": 8,
-      "power_cost": 12,
-      "labor_cost": 30.0,
+      "name": "总装小型飞船",
+      "building_id": "shipyard_t5",
+      "tier": 5,
+      "cycle_ticks": 85,
+      "power_cost": 40,
+      "labor_cost": 160.0,
       "inputs": [
-        { "item": "steel", "qty": 12 },
-        { "item": "building_mat", "qty": 8 },
-        { "item": "daily_goods", "qty": 6 }
+        {
+          "item": "ship_frame",
+          "qty": 4
+        },
+        {
+          "item": "ship_thruster",
+          "qty": 3
+        },
+        {
+          "item": "ship_cargo_mod",
+          "qty": 3
+        },
+        {
+          "item": "ship_ctrl_mod",
+          "qty": 3
+        },
+        {
+          "item": "life_support",
+          "qty": 2
+        }
       ],
-      "outputs": [{ "item": "ship_small", "qty": 1 }],
+      "outputs": [
+        {
+          "item": "ship_small",
+          "qty": 2
+        }
+      ],
       "enabled": true,
-      "notes": "前期即可自产的星际货运飞船"
+      "notes": "T5 轻量级货运飞船"
     },
     {
       "id": "build_ship_medium",
-      "name": "中货船建造",
-      "building_id": "shipyard",
-      "tier": 1,
-      "cycle_ticks": 14,
-      "power_cost": 24,
-      "labor_cost": 65.0,
+      "name": "总装中型飞船",
+      "building_id": "shipyard_t5",
+      "tier": 5,
+      "cycle_ticks": 105,
+      "power_cost": 65,
+      "labor_cost": 260.0,
       "inputs": [
-        { "item": "steel", "qty": 36 },
-        { "item": "building_mat", "qty": 22 },
-        { "item": "daily_goods", "qty": 18 }
+        {
+          "item": "ship_frame",
+          "qty": 9
+        },
+        {
+          "item": "ship_thruster",
+          "qty": 7
+        },
+        {
+          "item": "ship_cargo_mod",
+          "qty": 8
+        },
+        {
+          "item": "ship_ctrl_mod",
+          "qty": 6
+        },
+        {
+          "item": "life_support",
+          "qty": 5
+        }
       ],
-      "outputs": [{ "item": "ship_medium", "qty": 1 }],
+      "outputs": [
+        {
+          "item": "ship_medium",
+          "qty": 2
+        }
+      ],
       "enabled": true,
-      "notes": "中程高载重主力货运飞船（货舱 120）"
+      "notes": "T5 中型星际货轮"
     },
     {
       "id": "build_ship_large",
-      "name": "大货船建造",
-      "building_id": "shipyard",
-      "tier": 1,
-      "cycle_ticks": 22,
-      "power_cost": 42,
+      "name": "总装大型飞船",
+      "building_id": "shipyard_t5",
+      "tier": 5,
+      "cycle_ticks": 120,
+      "power_cost": 95,
+      "labor_cost": 420.0,
+      "inputs": [
+        {
+          "item": "ship_frame",
+          "qty": 18
+        },
+        {
+          "item": "ship_thruster",
+          "qty": 14
+        },
+        {
+          "item": "ship_cargo_mod",
+          "qty": 16
+        },
+        {
+          "item": "ship_ctrl_mod",
+          "qty": 12
+        },
+        {
+          "item": "life_support",
+          "qty": 10
+        }
+      ],
+      "outputs": [
+        {
+          "item": "ship_large",
+          "qty": 2
+        }
+      ],
+      "enabled": true,
+      "notes": "T5 重型旗舰运输船"
+    },
+    {
+      "id": "build_civil_ship",
+      "name": "总装民用飞船",
+      "building_id": "shipyard_t5",
+      "tier": 5,
+      "cycle_ticks": 95,
+      "power_cost": 50,
+      "labor_cost": 200.0,
+      "inputs": [
+        {
+          "item": "ship_frame",
+          "qty": 5
+        },
+        {
+          "item": "ship_thruster",
+          "qty": 4
+        },
+        {
+          "item": "ship_ctrl_mod",
+          "qty": 4
+        },
+        {
+          "item": "life_support",
+          "qty": 6
+        },
+        {
+          "item": "computer",
+          "qty": 4
+        }
+      ],
+      "outputs": [
+        {
+          "item": "civil_ship",
+          "qty": 2
+        }
+      ],
+      "enabled": true,
+      "notes": "T5 政府收购民用飞船（不可部署）"
+    },
+    {
+      "id": "cook_luxury_rations",
+      "name": "精制奢侈口粮",
+      "building_id": "luxury_t5",
+      "tier": 5,
+      "cycle_ticks": 80,
+      "power_cost": 28,
       "labor_cost": 140.0,
       "inputs": [
-        { "item": "steel", "qty": 100 },
-        { "item": "building_mat", "qty": 60 },
-        { "item": "daily_goods", "qty": 50 }
+        {
+          "item": "fine_rations",
+          "qty": 16
+        },
+        {
+          "item": "meat",
+          "qty": 14
+        },
+        {
+          "item": "alcohol",
+          "qty": 10
+        },
+        {
+          "item": "life_support",
+          "qty": 2
+        }
       ],
-      "outputs": [{ "item": "ship_large", "qty": 1 }],
+      "outputs": [
+        {
+          "item": "luxury_rations",
+          "qty": 16
+        }
+      ],
       "enabled": true,
-      "notes": "重型超大型远洋货运巨轮（货舱 360）"
+      "notes": "T5 顶级奢侈口粮"
     }
   ]
 }

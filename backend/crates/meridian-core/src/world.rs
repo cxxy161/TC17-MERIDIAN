@@ -209,6 +209,7 @@ impl World {
                 treasury,
                 civic_output_per_capita: 0.80,
                 waste_backlog: 0,
+                byproduct_backlog: HashMap::new(),
                 bank: PlanetBank::new(pid, reserves),
                 total_developable_plots: total_plots,
                 unclaimed_plots_remaining: total_plots,
@@ -503,6 +504,7 @@ impl World {
                 treasury,
                 civic_output_per_capita: 0.80,
                 waste_backlog: 0,
+                byproduct_backlog: HashMap::new(),
                 bank: PlanetBank::new(&d.pid, reserves),
                 total_developable_plots: total_plots,
                 unclaimed_plots_remaining: total_plots,
@@ -756,6 +758,7 @@ impl World {
                         planet_id: home_planet_id.to_string(),
                         building_type: btype.clone(),
                         efficiency: eff,
+                        durability: 100.0,
                         recipe_id: default_recipe,
                         active: true,
                         progress: 0,
@@ -784,27 +787,27 @@ impl World {
                 ("power", 120),
                 ("water", 120),
                 ("fuel", 60),
-                ("oxygen", 60),
-                ("bio_fiber", 20),
+                ("ind_gas", 40),
+                ("natural_fiber", 20),
             ],
             "agri_bio" => vec![
                 ("building_mat", 300),
                 ("power", 100),
                 ("water", 100),
                 ("fuel", 45),
-                ("bio_crop", 60),
-                ("bio_fiber", 30),
-                ("rations", 60),
+                ("food_crop", 60),
+                ("natural_fiber", 30),
+                ("simple_rations", 60),
                 ("beverage", 25),
             ],
             "mining_ind" | _ => vec![
                 ("building_mat", 300),
                 ("power", 100),
                 ("fuel", 45),
-                ("ore", 80),
-                ("steel", 45),
-                ("bio_fiber", 25),
-                ("daily_goods", 20),
+                ("metal_ore", 80),
+                ("smelted_metal", 45),
+                ("natural_fiber", 25),
+                ("basic_clothing", 20),
             ],
         }
     }
@@ -1096,7 +1099,7 @@ impl World {
             return 0;
         };
         let mut plots_on_p = 0u32;
-        let mut warehouses_on_p = 0u32;
+        let mut bonus = 0u32;
         for plot_id in &comp.plots {
             let Some(pl) = self.plots.get(plot_id) else {
                 continue;
@@ -1106,18 +1109,14 @@ impl World {
             }
             plots_on_p = plots_on_p.saturating_add(1);
             for bid in &pl.building_ids {
-                if self
-                    .buildings
-                    .get(bid)
-                    .is_some_and(|b| b.building_type == "warehouse")
-                {
-                    warehouses_on_p = warehouses_on_p.saturating_add(1);
+                if let Some(b) = self.buildings.get(bid) {
+                    if let Some(bdef) = self.catalog.buildings.get(&b.building_type) {
+                        bonus = bonus.saturating_add(bdef.storage_bonus);
+                    }
                 }
             }
         }
-        plots_on_p
-            .saturating_mul(10_000)
-            .saturating_add(warehouses_on_p.saturating_mul(20_000))
+        plots_on_p.saturating_mul(10_000).saturating_add(bonus)
     }
 
     pub fn station_storage_capacity(&self, sid: &str) -> u32 {
@@ -1348,6 +1347,7 @@ impl World {
             Intent::ListLand { plot_id, .. } => ("listLand", format!("plot:{plot_id}")),
             Intent::CancelLandListing { plot_id } => ("cancelLand", format!("plot:{plot_id}")),
             Intent::RepairShip { ship_id } => ("repair", format!("ship:{ship_id}")),
+            Intent::RepairBuilding { building_id } => ("repairBuilding", format!("building:{building_id}")),
             Intent::DeployShip { location, ship_type, qty } => (
                 "deployShip",
                 format!("{ship_type}@{location} x{qty}"),
@@ -1588,6 +1588,7 @@ impl World {
                                     planet_id,
                                     building_type: job.building_type,
                                     efficiency: eff,
+                                    durability: 100.0,
                                     recipe_id: def_recipe.unwrap_or_default(),
                                     active: has_recipe,
                                     progress: 0,
@@ -1618,8 +1619,27 @@ impl World {
 
             let mut updated = b.clone();
             if updated.active_batch {
-                updated.progress += 1;
-                if updated.progress >= recipe.cycle_ticks {
+                let mut advance_progress = true;
+                if bdef.tier >= 3 {
+                    let wear = 0.35 * ((bdef.tier.saturating_sub(2)) as f64);
+                    updated.durability = (updated.durability - wear).max(0.0);
+                    if updated.durability <= 0.0 {
+                        let roll = (self.tick ^ (bid as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)) % 100;
+                        if roll < 34 {
+                            // 生产失败：本批次作废
+                            updated.active_batch = false;
+                            updated.progress = 0;
+                            advance_progress = false;
+                        } else if roll < 67 {
+                            // 多 1t 生产时间
+                            advance_progress = false;
+                        }
+                    }
+                }
+                if advance_progress && updated.active_batch {
+                    updated.progress += 1;
+                }
+                if updated.active_batch && updated.progress >= recipe.cycle_ticks {
                     // Check physical ground storage capacity before emitting outputs
                     let add_phys: u32 = recipe
                         .outputs
@@ -1656,13 +1676,9 @@ impl World {
                         let has_pwr = recipe.power_cost == 0
                             || comp.ground_qty(&updated.planet_id, "power") >= recipe.power_cost;
                         let has_inputs = recipe.inputs.iter().all(|inp| {
-                            if inp.item == "waste" {
-                                let own_w = comp.ground_qty(&updated.planet_id, "waste");
-                                let city_w = self
-                                    .planets
-                                    .get(&updated.planet_id)
-                                    .map(|p| p.waste_backlog)
-                                    .unwrap_or(0);
+                            if self.is_byproduct_item(&inp.item) {
+                                let own_w = comp.ground_qty(&updated.planet_id, &inp.item);
+                                let city_w = self.planet_byproduct_qty(&updated.planet_id, &inp.item);
                                 own_w + city_w >= inp.qty
                             } else {
                                 comp.ground_qty(&updated.planet_id, &inp.item) >= inp.qty
@@ -1684,18 +1700,16 @@ impl World {
                             );
                         }
                         for inp in &recipe.inputs {
-                            if inp.item == "waste" {
+                            if self.is_byproduct_item(&inp.item) {
                                 let comp = self.companies.get_mut(&updated.owner_id).unwrap();
-                                let own_w = comp.ground_qty(&updated.planet_id, "waste");
+                                let own_w = comp.ground_qty(&updated.planet_id, &inp.item);
                                 let take_own = own_w.min(inp.qty);
                                 if take_own > 0 {
-                                    comp.add_ground_qty(&updated.planet_id, "waste", -(take_own as i64));
+                                    comp.add_ground_qty(&updated.planet_id, &inp.item, -(take_own as i64));
                                 }
                                 let rem = inp.qty - take_own;
                                 if rem > 0 {
-                                    if let Some(p) = self.planets.get_mut(&updated.planet_id) {
-                                        p.waste_backlog = p.waste_backlog.saturating_sub(rem);
-                                    }
+                                    self.consume_planet_byproduct(&updated.planet_id, &inp.item, rem);
                                 }
                             } else {
                                 self.companies.get_mut(&updated.owner_id).unwrap().add_ground_qty(
@@ -2856,16 +2870,69 @@ impl World {
                 Ok(())
             }
 
+            Intent::RepairBuilding { building_id } => {
+                let Some(repair_item) = self.catalog.repair_item.clone() else {
+                    return Err((ERR_INVALID_TARGET, "repair item not configured in catalog"));
+                };
+                let (owner_id, planet_id, btype, durability) = {
+                    let Some(b) = self.buildings.get(&building_id) else {
+                        return Err((ERR_NOT_FOUND, "building not found"));
+                    };
+                    (
+                        b.owner_id.clone(),
+                        b.planet_id.clone(),
+                        b.building_type.clone(),
+                        b.durability,
+                    )
+                };
+                if owner_id != company_id {
+                    return Err((ERR_NOT_OWNER, "not building owner"));
+                }
+                let tier = self
+                    .catalog
+                    .buildings
+                    .get(&btype)
+                    .map(|bd| bd.tier)
+                    .unwrap_or(1);
+                if tier < 3 {
+                    return Err((ERR_INVALID_TARGET, "only tier 3+ factories require repair"));
+                }
+                if durability >= 99.9 {
+                    return Err((ERR_INVALID_TARGET, "building already at full durability"));
+                }
+                let need = ((tier.saturating_sub(2)) as u32).max(1) * 2;
+                let comp = self.companies.get_mut(company_id).unwrap();
+                if comp.ground_qty(&planet_id, &repair_item) < need {
+                    return Err((ERR_NOT_ENOUGH_RESOURCES, "insufficient repair parts on ground"));
+                }
+                comp.add_ground_qty(&planet_id, &repair_item, -(need as i64));
+                if let Some(b) = self.buildings.get_mut(&building_id) {
+                    b.durability = 100.0;
+                }
+                Ok(())
+            }
+
             Intent::DeployShip {
                 location,
                 ship_type,
                 qty,
             } => {
-                let sz = match ship_type.as_str() {
-                    "ship_small" => ShipSize::Small,
-                    "ship_medium" => ShipSize::Medium,
-                    "ship_large" => ShipSize::Large,
-                    _ => return Err((ERR_INVALID_ARGS, "invalid ship_type")),
+                let deploy_sz = self
+                    .catalog
+                    .items
+                    .get(&ship_type)
+                    .and_then(|it| it.deployable_ship_size.as_deref())
+                    .or_else(|| match ship_type.as_str() {
+                        "ship_small" => Some("small"),
+                        "ship_medium" => Some("medium"),
+                        "ship_large" => Some("large"),
+                        _ => None,
+                    });
+                let sz = match deploy_sz {
+                    Some("small") => ShipSize::Small,
+                    Some("medium") => ShipSize::Medium,
+                    Some("large") => ShipSize::Large,
+                    _ => return Err((ERR_INVALID_ARGS, "invalid or non-deployable ship_type")),
                 };
                 if qty == 0 || qty > 64 {
                     return Err((ERR_INVALID_ARGS, "deploy qty must be in 1..=64"));
@@ -3857,6 +3924,7 @@ impl World {
                 gravity: p.gravity,
                 habitability: p.habitability,
                 waste_backlog: p.waste_backlog,
+                byproduct_backlog: p.byproduct_backlog.clone(),
                 primary_land_price: primary_px,
                 land_listings: Arc::new(land_listings),
                 bank_rate_bps: p.bank.annual_rate_bps,
@@ -4257,12 +4325,20 @@ impl World {
                 let recipe_opt = self.catalog.recipes.get(&b.recipe_id);
                 let cycle_ticks = recipe_opt.map(|r| r.cycle_ticks).unwrap_or(1);
                 let stall_reason = self.building_stall_reason(comp, b);
+                let tier = self
+                    .catalog
+                    .buildings
+                    .get(&b.building_type)
+                    .map(|bd| bd.tier)
+                    .unwrap_or(1);
                 buildings.push(BuildingView {
                     id: b.id,
                     building_type: b.building_type.clone(),
+                    tier,
                     plot_id: b.plot_id,
                     planet_id: b.planet_id.clone(),
                     efficiency: b.efficiency,
+                    durability: b.durability,
                     recipe_id: b.recipe_id.clone(),
                     active: b.active,
                     progress: b.progress,
@@ -4315,12 +4391,10 @@ impl World {
             };
             let mut add = 10_000u32;
             for bid in &pl.building_ids {
-                if self
-                    .buildings
-                    .get(bid)
-                    .is_some_and(|b| b.building_type == "warehouse")
-                {
-                    add = add.saturating_add(20_000);
+                if let Some(b) = self.buildings.get(bid) {
+                    if let Some(bdef) = self.catalog.buildings.get(&b.building_type) {
+                        add = add.saturating_add(bdef.storage_bonus);
+                    }
                 }
             }
             let e = ground_caps.entry(pl.planet_id.as_str()).or_insert(0);
@@ -4396,6 +4470,39 @@ impl World {
     }
 
     /// Compute human-readable stall reason for a building (if paused or waiting on cash/power/inputs).
+    fn is_byproduct_item(&self, item_id: &str) -> bool {
+        self.catalog
+            .items
+            .get(item_id)
+            .is_some_and(|it| it.role == crate::schema::ItemRole::Byproduct)
+    }
+
+    fn planet_byproduct_qty(&self, pid: &str, item_id: &str) -> u32 {
+        let Some(p) = self.planets.get(pid) else {
+            return 0;
+        };
+        let v = p.byproduct_backlog.get(item_id).copied().unwrap_or(0);
+        if item_id == "waste" {
+            v.max(p.waste_backlog)
+        } else {
+            v
+        }
+    }
+
+    fn consume_planet_byproduct(&mut self, pid: &str, item_id: &str, qty: u32) {
+        if qty == 0 {
+            return;
+        }
+        if let Some(p) = self.planets.get_mut(pid) {
+            if let Some(entry) = p.byproduct_backlog.get_mut(item_id) {
+                *entry = entry.saturating_sub(qty);
+            }
+            if item_id == "waste" {
+                p.waste_backlog = p.waste_backlog.saturating_sub(qty);
+            }
+        }
+    }
+
     pub fn building_stall_reason(&self, comp: &Company, b: &BuildingInstance) -> Option<String> {
         if !b.active {
             return Some("已手动待机".to_string());
@@ -4418,13 +4525,9 @@ impl World {
             ));
         }
         for inp in &r.inputs {
-            let have = if inp.item == "waste" {
-                comp.ground_qty(&b.planet_id, "waste")
-                    + self
-                        .planets
-                        .get(&b.planet_id)
-                        .map(|p| p.waste_backlog)
-                        .unwrap_or(0)
+            let have = if self.is_byproduct_item(&inp.item) {
+                comp.ground_qty(&b.planet_id, &inp.item)
+                    + self.planet_byproduct_qty(&b.planet_id, &inp.item)
             } else {
                 comp.ground_qty(&b.planet_id, &inp.item)
             };

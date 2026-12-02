@@ -11,7 +11,7 @@ export const EXAMPLE_ENTRIES: DocEntry[] = [
     blocks: [
       {
         kind: 'prose',
-        text: '利用 `Game.map.getLandPlots` 筛选母星冶炼加成最高的一手空地并用 `Game.map.buyPlot` 购入，随后在下一 tick 新地块到账后通过 `plot.build(\'mine_smelter\')` 开工，并通过 `Game.sites` 实时跟踪施工剩余周期。',
+        text: '利用 `Game.map.getLandPlots` 筛选母星冶炼加成最高的一手空地并用 `Game.map.buyPlot` 购入，随后在下一 tick 新地块到账后通过 `plot.build(\'mining_t1\')` 开工，并通过 `Game.sites` 实时跟踪施工剩余周期。',
       },
       {
         kind: 'example',
@@ -35,7 +35,7 @@ export const EXAMPLE_ENTRIES: DocEntry[] = [
 
     const target = tiles
       .filter((t) => t.status === 'unclaimed' && t.capacity >= 4 && t.price !== null)
-      .sort((a, b) => (b.buildingMods.mine_smelter || 0) - (a.buildingMods.mine_smelter || 0))[0];
+      .sort((a, b) => (b.buildingMods.mining_t1 || 0) - (a.buildingMods.mining_t1 || 0))[0];
 
     if (!target || target.price === null || Game.company.cash < target.price * 1.2) return;
 
@@ -57,7 +57,7 @@ export const EXAMPLE_ENTRIES: DocEntry[] = [
     return;
   }
 
-  const bdef = Game.catalog.buildings.mine_smelter;
+  const bdef = Game.catalog.buildings.mining_t1;
   const plot = plots.find((p) => p.capacity - p.usedSlots >= bdef.slotsUsed);
   if (!plot) return;
 
@@ -65,10 +65,10 @@ export const EXAMPLE_ENTRIES: DocEntry[] = [
   const hasMat = bdef.buildCost.every((c) => ground[c.item] >= c.qty);
   if (!hasMat || Game.company.cash < bdef.cashFeeBase * Game.cpi) return;
 
-  const rc = plot.build('mine_smelter');
+  const rc = plot.build('mining_t1');
   if (rc === OK) {
     m.step = 'done';
-    console.log('已排期建造 mine_smelter，可在 Game.sites 追踪进度');
+    console.log('已排期建造 mining_t1，可在 Game.sites 追踪进度');
   }
 };`,
       },
@@ -102,7 +102,7 @@ export const EXAMPLE_ENTRIES: DocEntry[] = [
   const route = Game.map.calcRoute('ST:HUB', homeSid);
   if (!route) return;
 
-  for (const item of [RESOURCE_STEEL, RESOURCE_BUILDING_MAT, RESOURCE_DAILY_GOODS]) {
+  for (const item of [RESOURCE_SMELTED_METAL, RESOURCE_BUILDING_MAT, RESOURCE_REPAIR_KIT]) {
     const qHub = Game.market.quote('ST:HUB', item);
     const qHome = Game.market.quote(homeSid, item);
     if (!qHub || !qHome || qHub.bestAsk === null || qHome.bestBid === null) continue;
@@ -201,7 +201,7 @@ export const EXAMPLE_ENTRIES: DocEntry[] = [
       {
         kind: 'example',
         caption: 'main.js —— 自动化外运出货与维护巡检',
-        code: `const SELL_ITEMS = [RESOURCE_STEEL, RESOURCE_BUILDING_MAT];
+        code: `const SELL_ITEMS = [RESOURCE_SMELTED_METAL, RESOURCE_BUILDING_MAT];
 
 module.exports.loop = function () {
   const pid = Game.company.homePlanetId;
