@@ -418,6 +418,10 @@ pub fn run_fleet_tasks(
                         > 0;
                     let demand_boost = if has_demand { 1.45 } else { 1.0 };
                     let bid_boost = if dst_bid.is_some() { 1.25 } else { 0.85 };
+                    let is_critical_supply = (ctx.fuel_item == Some(item_id.as_str())
+                        || ctx.repair_item == Some(item_id.as_str()))
+                        && dst_quote.and_then(|q| q.best_ask).is_none();
+                    let supply_boost = if is_critical_supply { 1.85 } else { 1.0 };
                     let fi_str: &str = ctx.fuel_item.unwrap_or("fuel");
                     let fuel_p = ctx
                         .snap
@@ -429,7 +433,7 @@ pub fn run_fleet_tasks(
                         .max(0.05);
                     let ship_load = have.min(ship.capacity.max(1)).max(1) as f64;
                     let freight_per_unit = (fuel_req as f64 * fuel_p) / ship_load;
-                    (market_p * demand_boost * bid_boost) - freight_per_unit
+                    (market_p * demand_boost * bid_boost * supply_boost) - freight_per_unit
                 } else if dest == ctx.home_hub && loc_is_st {
                     // Only export surplus non-needed items to Hub when Hub pays more than source
                     if is_needed_home {
@@ -530,7 +534,12 @@ pub fn run_fleet_tasks(
                             .copied()
                             .unwrap_or(0)
                             > 0
-                    })
+                    }) || (ship.location != ctx.home_pid
+                        && ctx
+                            .snap
+                            .planets
+                            .get(ctx.home_pid)
+                            .is_some_and(|p| p.ground_storage_used > 0))
                 } else {
                     false
                 };

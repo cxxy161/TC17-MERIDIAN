@@ -43,6 +43,7 @@ import {
   type CompletionResult,
 } from '@codemirror/autocomplete';
 import { useGameStore } from '../store/useGameStore';
+import { buildMeridianDts, DEFAULT_JSCONFIG_JSON } from '../docs/meridianDts';
 import type { PaneProps } from '../layout/paneRegistry';
 
 const meridianHighlightStyle = HighlightStyle.define([
@@ -759,6 +760,48 @@ export const ScriptIdePanel: React.FC<PaneProps> = ({ openTemp }) => {
 
   const createDraftRef = useRef(createDraftModule);
   createDraftRef.current = createDraftModule;
+  const catalogRef = useRef(catalog);
+  catalogRef.current = catalog;
+
+  /**
+   * Write/update `meridian.d.ts` (for VS Code IntelliSense) and seed `jsconfig.json` if missing.
+   * Non-JS files are ignored by module sync and polling, so player scripts are never affected.
+   */
+  const syncEditorSupportFiles = async (dir: ExtDirHandle) => {
+    try {
+      const dtsContent = buildMeridianDts(catalogRef.current);
+      const dtsHandle = await dir.getFileHandle('meridian.d.ts', { create: true });
+      let shouldWriteDts = true;
+      try {
+        const existingDts = await (await dtsHandle.getFile()).text();
+        if (existingDts === dtsContent) shouldWriteDts = false;
+      } catch {
+        // file newly created or unreadable, write it
+      }
+      if (shouldWriteDts) {
+        const writable = await dtsHandle.createWritable();
+        await writable.write(dtsContent);
+        await writable.close();
+      }
+
+      // Only create jsconfig.json when absent so user customizations are preserved.
+      let hasJsConfig = false;
+      try {
+        await dir.getFileHandle('jsconfig.json');
+        hasJsConfig = true;
+      } catch {
+        hasJsConfig = false;
+      }
+      if (!hasJsConfig) {
+        const cfgHandle = await dir.getFileHandle('jsconfig.json', { create: true });
+        const writable = await cfgHandle.createWritable();
+        await writable.write(DEFAULT_JSCONFIG_JSON);
+        await writable.close();
+      }
+    } catch {
+      // Non-fatal: do not block .js module synchronization if support-file write fails.
+    }
+  };
 
   const attachExternalDir = async (dir: ExtDirHandle) => {
     setExtError('');
@@ -810,6 +853,8 @@ export const ScriptIdePanel: React.FC<PaneProps> = ({ openTemp }) => {
     if (pulledCount > 0) {
       await saveDraftRef.current();
     }
+
+    await syncEditorSupportFiles(dir);
 
     extModifiedRef.current = modifiedMap;
     await saveExtDirHandle(dir);
@@ -901,6 +946,12 @@ export const ScriptIdePanel: React.FC<PaneProps> = ({ openTemp }) => {
       cancelled = true;
     };
   }, []);
+
+  // Refresh meridian.d.ts once catalog loads/changes while an external directory is attached
+  useEffect(() => {
+    if (!extDirHandle || !catalog) return;
+    void syncEditorSupportFiles(extDirHandle);
+  }, [extDirHandle, catalog]);
 
   useEffect(() => {
     if (!extDirHandle) return;

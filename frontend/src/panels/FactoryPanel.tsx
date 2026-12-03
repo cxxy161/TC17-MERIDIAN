@@ -682,42 +682,47 @@ export const FactoryPanel: React.FC<PaneProps> = ({ params, setParams, openTemp 
         </span>
       </div>
 
-      <div className="px-2.5 py-1 bg-[#1b212b] border-b border-slate-800/80 flex flex-wrap items-center gap-2 text-[10px] shrink-0">
-        <select
+      <div className="px-2.5 py-1 bg-[#1b212b] border-b border-slate-800/80 flex flex-wrap items-center gap-1.5 text-[10px] shrink-0">
+        <SearchSelect
           value={catFilter}
-          onChange={(e) => setCatFilter(e.target.value as FactoryCategoryFilter)}
-          className="bg-[#161c24] border border-slate-700 rounded-sm px-1.5 py-0.5 text-[10px] text-slate-200 outline-none"
-        >
-          <option value="all">状态：全部</option>
-          <option value="running">状态：运行中</option>
-          <option value="stalled">状态：停产</option>
-          <option value="paused">状态：待机</option>
-          <option value="sites">状态：在建</option>
-          <option value="slots">状态：空槽位</option>
-        </select>
-        <select
+          onChange={(id) => setCatFilter(id as FactoryCategoryFilter)}
+          options={[
+            { id: 'all', label: '状态：全部' },
+            { id: 'running', label: '状态：运行中' },
+            { id: 'stalled', label: '状态：停产' },
+            { id: 'paused', label: '状态：待机' },
+            { id: 'sites', label: '状态：在建' },
+            { id: 'slots', label: '状态：空槽位' },
+          ]}
+          placeholder="筛选状态…"
+          className="w-[108px]"
+        />
+        <SearchSelect
           value={typeFilter}
-          onChange={(e) => setTypeFilter(e.target.value)}
-          className="bg-[#161c24] border border-slate-700 rounded-sm px-1.5 py-0.5 text-[10px] text-slate-200 outline-none"
-        >
-          <option value="all">类型：全部 ({stats.buildingCount})</option>
-          {ownedBuildingTypes.map(([bt, cnt]) => (
-            <option key={bt} value={bt}>
-              {catalog.buildingName(bt)} ({cnt})
-            </option>
-          ))}
-        </select>
-        <select
+          onChange={setTypeFilter}
+          options={[
+            { id: 'all', label: `类型：全部 (${stats.buildingCount})` },
+            ...ownedBuildingTypes.map(([bt, cnt]) => ({
+              id: bt,
+              label: `${catalog.buildingName(bt)} (${cnt})`,
+            })),
+          ]}
+          placeholder="筛选类型…"
+          className="w-[136px]"
+        />
+        <SearchSelect
           value={sortMode}
-          onChange={(e) => changeSortMode(e.target.value as FactorySortMode)}
-          className="bg-[#161c24] border border-slate-700 rounded-sm px-1.5 py-0.5 text-[10px] text-slate-200 outline-none"
-        >
-          <option value="default">排序：按地块分组</option>
-          <option value="custom">排序：自定义</option>
-          <option value="tier_desc">排序：等级 T↓</option>
-          <option value="tier_asc">排序：等级 T↑</option>
-          <option value="name">排序：按名称</option>
-        </select>
+          onChange={(id) => changeSortMode(id as FactorySortMode)}
+          options={[
+            { id: 'default', label: '排序：按地块分组' },
+            { id: 'custom', label: '排序：自定义' },
+            { id: 'tier_desc', label: '排序：等级 T↓' },
+            { id: 'tier_asc', label: '排序：等级 T↑' },
+            { id: 'name', label: '排序：按名称' },
+          ]}
+          placeholder="排序方式…"
+          className="w-[132px]"
+        />
         <span className="ml-auto text-[9.5px] mono text-slate-500">
           回合 {world.tick} · {planet.population > 0 ? `人口 ${Math.round(planet.population).toLocaleString()}` : '无人'}
         </span>
