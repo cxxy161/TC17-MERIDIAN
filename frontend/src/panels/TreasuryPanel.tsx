@@ -114,6 +114,22 @@ export const TreasuryPanel: React.FC<PaneProps> = ({ params, setParams }) => {
           </div>
         </div>
 
+        {(moneyToCredits(comp?.land_tax_per_tick) > 0 || (comp?.tax_alerts?.length ?? 0) > 0) && (
+          <div className="border border-amber-500/30 bg-amber-500/10 px-2.5 py-2 rounded-sm text-[10.5px] space-y-1 shrink-0">
+            {moneyToCredits(comp?.land_tax_per_tick) > 0 && (
+              <div className="text-amber-200 mono">
+                超额地税（单星 &gt; 2 块起征 0.02%/t）：当前 <strong>{moneyToCredits(comp?.land_tax_per_tick).toFixed(2)}</strong> Cr/回合
+                （现金不足自动转母星贷款，逾期或超额将征收地块）
+              </div>
+            )}
+            {(comp?.tax_alerts ?? []).slice(-3).map((msg, idx) => (
+              <div key={idx} className="text-rose-300 mono">
+                {msg}
+              </div>
+            ))}
+          </div>
+        )}
+
         <div className="border border-sky-500/20 bg-[#1b212b] p-3 rounded-sm space-y-2.5 shrink-0">
           <div className="flex items-start justify-between gap-3 text-[11px]">
             <div className="min-w-0">

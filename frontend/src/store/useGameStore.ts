@@ -37,6 +37,7 @@ const ACTION_LABEL_ZH: Record<string, string> = {
   cancelOrder: '撤单',
   dealOrder: '吃单成交',
   dispatch: '派遣飞船',
+  rescueShip: '银行救援移动',
   refuelShip: '飞船加油',
   repair: '维修飞船',
   repairBuilding: '维修工厂',

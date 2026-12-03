@@ -224,7 +224,7 @@ impl Planet {
         let avail = self.unclaimed_plots_remaining.max(1) as f64;
         let scarcity = (self.total_developable_plots as f64 / avail.max(15.0)).clamp(0.8, 4.0);
         let prosp_mult = self.prosperity.clamp(0.5, 3.0);
-        to_money(320.0 * cpi.max(0.4) * prosp_mult * scarcity * 0.45)
+        to_money(32000.0 * cpi.max(0.4) * prosp_mult * scarcity * 0.45)
     }
 
     /// Deterministically populate the entire planetary surface grid (`city_count` cities +

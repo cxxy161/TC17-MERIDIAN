@@ -9,6 +9,27 @@ export interface ChangelogEntry {
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    version: '2026.12.03-r2',
+    date: '2026-12-03',
+    title: '银行付费救援移动、飞船终点与加油修复、地价百倍与超额地税/征收、外置编辑器类型补全与文档校对',
+    frontend: [
+      '「我的工厂」筛选与排序下拉框统一替换为深色 SearchSelect 组件，并在工具栏下方新增超额地税、自动转贷与政府征收地块的醒目 UI 提示（央行面板同步展示）',
+      '飞船面板修复航行中仅显示起点不显示终点的问题（展示「起点 → 终点」）；并在船内燃料不足时显示「银行救援」按钮（空船无需燃料移动，5 倍耗时）',
+      '外部编辑器连接目录时自动同步生成/更新 meridian.d.ts（含 Game、Memory、RESOURCE_* 等全局类型）并在缺少时初始化 jsconfig.json，支持 VS Code 原生补全',
+      '校对 API 文档中飞船维修消耗（repair_kit）及地面仓/空间站容量上限描述',
+    ],
+    api: [
+      'ShipView 新增只读字段 destination（在途飞船目的地），并新增银行救援意图 RescueShip',
+      'Company/SelfView 新增 land_tax_per_tick（每回合超额地税）与 tax_alerts（自动贷款/地块征收提醒）',
+    ],
+    backend: [
+      '删除 RefuelShip 地面↔轨道站跨节点互补抽油，恢复仅从当前停靠点仓库加油，并修复不传数量时按可用库存尽力部分加注',
+      '新增 RescueShip 银行付费救援移动：空船无需燃料按 base_ticks × 200 × cpi 付费给银行，耗时为常规航线的 5 倍',
+      '一手地价参考基准提高 100 倍，并新增超额地税（单星超过 2 块地按每 tick 0.02% 征税，现金不足自动转母星贷款，逾期或额度不足则征收超额地块）',
+      '下放小型飞船（ship_small）至 T3 通用机电装配厂（assembly_t3），简化燃料配方为 20 原油 10 回合产 40 燃料，并用实时原料成本锚封顶行星市政买单',
+    ],
+  },
+  {
     version: '2026.12.03-r1',
     date: '2026-12-03',
     title: '工厂面板分层重构、副产物储量展示、外置编辑器持久化防覆盖与旧版残留清理',

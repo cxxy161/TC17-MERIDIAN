@@ -728,6 +728,23 @@ export const FactoryPanel: React.FC<PaneProps> = ({ params, setParams, openTemp 
         </span>
       </div>
 
+      {((state?.player_snapshot?.company.land_tax_per_tick ?? 0) > 0 ||
+        (state?.player_snapshot?.company.tax_alerts?.length ?? 0) > 0) && (
+        <div className="px-2.5 py-1 bg-amber-500/10 border-b border-amber-500/25 text-[10px] mono flex flex-col gap-0.5 shrink-0">
+          {(state?.player_snapshot?.company.land_tax_per_tick ?? 0) > 0 && (
+            <div className="text-amber-200">
+              地税提醒：单星超过 2 块地按地价 0.02%/t 计税（当前全服合计{' '}
+              {((state?.player_snapshot?.company.land_tax_per_tick ?? 0) / 10000).toFixed(2)} Cr/t，现金不足自动转贷，逾期或超额将征收地块）
+            </div>
+          )}
+          {(state?.player_snapshot?.company.tax_alerts ?? []).slice(-2).map((msg, i) => (
+            <div key={i} className="text-rose-300">
+              {msg}
+            </div>
+          ))}
+        </div>
+      )}
+
       <div className="flex-1 min-h-0 overflow-y-auto p-2 space-y-2">
         {plots.length === 0 ? (
           <div className="metric-card text-center py-6 text-slate-500 text-[11px] space-y-2">

@@ -25,6 +25,8 @@ pub struct Company {
     pub ground_inv: HashMap<PlanetId, HashMap<ItemId, u32>>,
     pub station_inv: HashMap<StationId, HashMap<ItemId, u32>>,
     pub distress_ticks: u32,
+    #[serde(default)]
+    pub tax_alerts: Vec<String>,
 }
 
 impl Company {
@@ -51,6 +53,7 @@ impl Company {
             ground_inv: HashMap::new(),
             station_inv: HashMap::new(),
             distress_ticks: 0,
+            tax_alerts: Vec::new(),
         }
     }
 

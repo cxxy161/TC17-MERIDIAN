@@ -320,6 +320,25 @@ export const FleetPanel: React.FC<PaneProps> = ({ openTemp }) => {
         ? '生产包未声明 repair 标签物品'
         : `起点维修件不足：需 ${repairNeed}，现有 ${repairHave}`;
 
+  const routeTicks = routeSpec?.[0] ?? 0;
+  const cpi = state?.cpi ?? 1;
+  const rescueFee = routeTicks > 0 ? Math.round(routeTicks * 200 * Math.max(0.25, cpi) * 100) / 100 : 0;
+  const rescueTicks = routeTicks * 5;
+  const companyCash = (state?.player_snapshot?.company.cash ?? 0) / 10000;
+  const fuelShortage = !!activeShip && !activeShip.is_busy && !!effectiveDest && !!routeSpec && shipFuel < routeFuel;
+
+  const handleRescue = () => {
+    if (!activeShip || !effectiveDest || !fuelShortage || totalSelected > 0 || companyCash < rescueFee) return;
+    void sendIntent({
+      RescueShip: {
+        ship_id: activeShip.id,
+        from: activeShip.location,
+        to: effectiveDest,
+      },
+    });
+    setCargoDraft({});
+  };
+
   const handleDispatch = () => {
     if (dispatchIssue || !activeShip || !effectiveDest) return;
     const cargo = cargoPlan
@@ -415,7 +434,11 @@ export const FleetPanel: React.FC<PaneProps> = ({ openTemp }) => {
                       </span>
                     </div>
                     <div className="flex justify-between gap-1 text-[11px] text-slate-400 mono">
-                      <span className="truncate">{world.locationLabel(ship.location)}</span>
+                      <span className="truncate">
+                        {ship.is_busy && ship.destination
+                          ? `${world.locationLabel(ship.location)} → ${world.locationLabel(ship.destination)}`
+                          : world.locationLabel(ship.location)}
+                      </span>
                       <span className="shrink-0">
                         油 {ship.fuel ?? 0}/{ship.fuel_capacity ?? 20} · 耐久 {ship.durability.toFixed(0)}% · 载 {ship.capacity}
                       </span>
@@ -442,8 +465,11 @@ export const FleetPanel: React.FC<PaneProps> = ({ openTemp }) => {
               <div className="flex items-center justify-between gap-2 text-[11px] pb-1.5 border-b border-slate-800">
                 <span className="font-semibold text-slate-100">飞船详情 · {shipLabel(activeShip)}</span>
                 <span className="mono text-[10px] text-sky-300">
-                  {activeShip.is_busy ? `航行中 · 剩 ${activeEta} 回合 · 起点 ` : '待命 · 位于 '}
-                  {world.locationLabel(activeShip.location)}
+                  {activeShip.is_busy
+                    ? activeShip.destination
+                      ? `航行中 · 剩 ${activeEta} 回合 · ${world.locationLabel(activeShip.location)} → ${world.locationLabel(activeShip.destination)}`
+                      : `航行中 · 剩 ${activeEta} 回合 · 飞往 ${world.locationLabel(activeShip.location)}`
+                    : `待命 · 位于 ${world.locationLabel(activeShip.location)}`}
                 </span>
               </div>
               <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] mono text-slate-400">
@@ -683,6 +709,23 @@ export const FleetPanel: React.FC<PaneProps> = ({ openTemp }) => {
                     <div className="flex items-center gap-2">
                       {dispatchIssue && (
                         <span className="text-[10px] text-amber-300/90">{dispatchIssue}</span>
+                      )}
+                      {fuelShortage && (
+                        <button
+                          type="button"
+                          disabled={totalSelected > 0 || companyCash < rescueFee}
+                          onClick={handleRescue}
+                          title={
+                            totalSelected > 0
+                              ? '救援移动仅限空船，请先清空已选货物'
+                              : companyCash < rescueFee
+                                ? `现金不足（需 ${rescueFee.toLocaleString()} Cr）`
+                                : `无需燃料付费救援移动：${rescueFee.toLocaleString()} Cr · 耗时 ${rescueTicks} 回合`
+                          }
+                          className="pill-btn py-1 px-2.5 text-[11px] border-amber-500/50 text-amber-200 hover:bg-amber-500/15 disabled:opacity-40"
+                        >
+                          银行救援 ({rescueFee.toLocaleString()} Cr · {rescueTicks}t)
+                        </button>
                       )}
                       <button
                         disabled={!!dispatchIssue}

@@ -190,6 +190,11 @@ pub enum Intent {
         to: LocationId,
         cargo: Vec<(ItemId, u32)>,
     },
+    RescueShip {
+        ship_id: ShipId,
+        from: LocationId,
+        to: LocationId,
+    },
     RefuelShip {
         ship_id: ShipId,
         amount: Option<u32>,

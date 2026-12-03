@@ -871,12 +871,12 @@ export const ENTITY_ENTRIES: DocEntry[] = [
     group: '实体与数据结构',
     parent: 'Ship',
     kind: '方法',
-    summary: '消耗所在位置仓库中的维修件（daily_goods）将飞船耐久恢复至 100',
+    summary: '消耗所在位置仓库中的维修件（repair_kit）将飞船耐久恢复至 100',
     keywords: 'Ship.repair 修船 维修 耐久 repair_kit',
     blocks: [
       {
         kind: 'prose',
-        text: '飞船在星际跨站运输后会累计损耗船体耐久（低于 1 时触发速度惩罚，航行耗时翻倍）。在空闲状态调用本方法，消耗当前停靠点仓库中的 `daily_goods`（小船 1 件 / 中船 2 件 / 大船 4 件）瞬间恢复满耐久。',
+        text: '飞船在星际跨站运输后会累计损耗船体耐久（低于 1 时触发速度惩罚，航行耗时翻倍）。在空闲状态调用本方法，消耗当前停靠点仓库中的 `repair_kit`（小船 1 件 / 中船 2 件 / 大船 4 件）瞬间恢复满耐久。',
       },
       {
         kind: 'syntax',
@@ -1080,7 +1080,7 @@ export const ENTITY_ENTRIES: DocEntry[] = [
         title: '容量查询方法（Methods）',
         rows: [
           { signature: 'store.getUsedCapacity(resource?: string)', returns: 'number', desc: '返回指定物品库存或容器全部物品总件数', id: 'Store.getUsedCapacity' },
-          { signature: 'store.getCapacity(resource?: string)', returns: 'number | null', desc: '返回容器总容量上限（地面仓与空间站不限容量返回 `null`）', id: 'Store.getCapacity' },
+          { signature: 'store.getCapacity(resource?: string)', returns: 'number | null', desc: '返回容器总容量上限（飞船、地面仓与空间站均返回数字上限，仅无上限容器返回 `null`）', id: 'Store.getCapacity' },
           { signature: 'store.getFreeCapacity(resource?: string)', returns: 'number | null', desc: '返回剩余可装容量（无容量上限容器返回 `null`）', id: 'Store.getFreeCapacity' },
         ],
       },
@@ -1145,12 +1145,12 @@ export const ENTITY_ENTRIES: DocEntry[] = [
     group: '实体与数据结构',
     parent: 'Store',
     kind: '方法',
-    summary: '返回仓库最大容量；地面仓与空间站无限容量容器返回 null',
+    summary: '返回仓库最大容量（飞船、地面仓与空间站返回数字上限，无限容量容器返回 null）',
     keywords: 'Store.getCapacity 总容量 上限 null',
     blocks: [
       {
         kind: 'prose',
-        text: '飞船货舱返回其固定 `capacity` 数字上限；行星地面仓、轨道站与枢纽站仓库不设容量限制，恒返回 `null`。',
+        text: '飞船货舱、行星地面仓（每块地 10,000 + 每座 `warehouse` 20,000）、行星轨道站（10,000）与中心枢纽站（5,000）均返回其数字容量上限；仅未设容量限制的容器返回 `null`。',
       },
       {
         kind: 'syntax',

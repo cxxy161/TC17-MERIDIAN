@@ -146,7 +146,7 @@ const ERR_NOT_ENOUGH_CREDITS = -14;`,
           [
             '`Ship.repair`',
             '`ERR_INVALID_ARGS` / `ERR_NOT_OWNER` / `ERR_BUSY` / `ERR_INVALID_TARGET` / `ERR_NOT_ENOUGH_RESOURCES` / `ERR_FULL`',
-            '校验空闲且有损伤、当前所在地具备维修件并预扣 `daily_goods`',
+            '校验空闲且有损伤、当前所在地具备维修件并预扣 `repair_kit`',
           ],
           [
             '`Game.market.createOrder`',

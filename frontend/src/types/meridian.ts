@@ -238,6 +238,7 @@ export interface ShipView {
   capacity: number;
   durability: number;
   location: string;
+  destination?: string | null;
   busy_until: number;
   is_busy: boolean;
   fuel?: number;
@@ -349,6 +350,8 @@ export interface WorldSnapshot {
     station_stores: Record<string, Record<string, number>>;
     station_storage_used?: Record<string, number>;
     station_storage_capacities?: Record<string, number>;
+    land_tax_per_tick?: number;
+    tax_alerts?: string[];
     open_orders: OrderSnapshot[];
   };
   planets: Record<string, PlanetView>;
@@ -520,6 +523,7 @@ export type IntentPayload =
   | { DemolishFacility: { plot_id: number; building_id: number } }
   | { BuyPlot: { planet_id: string; slot_id: number | null; listing_id: number | null } }
   | { DispatchShip: { ship_id: number; from: string; to: string; cargo: Array<[string, number]> } }
+  | { RescueShip: { ship_id: number; from: string; to: string } }
   | { RepairShip: { ship_id: number } }
   | { RepairBuilding: { building_id: number } }
   | { RefuelShip: { ship_id: number; amount: number | null } }

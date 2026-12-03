@@ -1345,6 +1345,10 @@ impl World {
                 "dispatch",
                 format!("ship:{ship_id}->{to}"),
             ),
+            Intent::RescueShip { ship_id, to, .. } => (
+                "rescueShip",
+                format!("ship:{ship_id}->{to}"),
+            ),
             Intent::RefuelShip { ship_id, .. } => ("refuelShip", format!("ship:{ship_id}")),
             Intent::ListLand { plot_id, .. } => ("listLand", format!("plot:{plot_id}")),
             Intent::CancelLandListing { plot_id } => ("cancelLand", format!("plot:{plot_id}")),
@@ -1466,6 +1470,7 @@ impl World {
             }
         }
         self.accrue_bank_interest();
+        self.process_land_tax(t);
         let bankruptcies = self.process_npc_bankruptcies(t);
         if t % 24 == 0 {
             self.process_bank_liquidations(t);
@@ -2878,6 +2883,70 @@ impl World {
                 Ok(())
             }
 
+            Intent::RescueShip { ship_id, from, to } => {
+                let Some(ship_snap) = self.companies[company_id]
+                    .ships
+                    .iter()
+                    .find(|s| s.id == ship_id)
+                    .cloned()
+                else {
+                    return Err((ERR_NOT_OWNER, "ship not found or not owned"));
+                };
+                if ship_snap.is_busy(tick) {
+                    return Err((ERR_BUSY, "ship is in flight"));
+                }
+                if ship_snap.location != from {
+                    return Err((ERR_NOT_IN_RANGE, "ship location changed before rescue"));
+                }
+                if !ship_snap.cargo.is_empty() {
+                    return Err((ERR_INVALID_TARGET, "rescue tow requires an empty cargo hold"));
+                }
+                let Some(route) = compute_route_in_systems(
+                    &from,
+                    &to,
+                    ship_snap.size,
+                    ship_snap.durability,
+                    &self.planets,
+                    &self.systems,
+                    self.hub_orbit_radius,
+                    self.hub_orbit_angle,
+                ) else {
+                    return Err((ERR_NO_PATH, "no route between locations"));
+                };
+                let base_ticks = route.ticks.max(1);
+                let rescue_fee = to_money((base_ticks as f64) * 200.0 * self.cpi.max(0.25));
+                if self.companies[company_id].cash < rescue_fee {
+                    return Err((ERR_NOT_ENOUGH_CREDITS, "insufficient cash for bank rescue fee"));
+                }
+                let home_pid = self.companies[company_id].home_planet_id.clone();
+                {
+                    let comp = self.companies.get_mut(company_id).unwrap();
+                    if !debit_cash(&mut comp.cash, rescue_fee) {
+                        return Err((ERR_NOT_ENOUGH_CREDITS, "insufficient cash for bank rescue fee"));
+                    }
+                    let actual_ticks = base_ticks.saturating_mul(5);
+                    if let Some(ship) = comp.ships.iter_mut().find(|s| s.id == ship_id) {
+                        ship.busy_until = tick + actual_ticks as u64;
+                    }
+                }
+                if let Some(hp) = self.planets.get_mut(&home_pid) {
+                    credit_cash(&mut hp.bank.reserves, rescue_fee);
+                } else if let Some(any_p) = self.planets.values_mut().next() {
+                    credit_cash(&mut any_p.bank.reserves, rescue_fee);
+                }
+                let actual_ticks = base_ticks.saturating_mul(5);
+                self.in_flight.push(ShipInFlight {
+                    ship_id,
+                    owner_id: company_id.to_string(),
+                    from,
+                    to,
+                    cargo: Vec::new(),
+                    launch_tick: tick,
+                    arrival_tick: tick + actual_ticks as u64,
+                });
+                Ok(())
+            }
+
             Intent::RepairShip { ship_id } => {
                 let Some(repair_item) = self.catalog.repair_item.clone() else {
                     return Err((ERR_INVALID_TARGET, "repair item not configured in catalog"));
@@ -3036,60 +3105,29 @@ impl World {
                 if room == 0 {
                     return Err((ERR_INVALID_TARGET, "ship fuel tank already full"));
                 }
-                let need = amount.map(|a| a.min(room)).unwrap_or(room);
                 let loc = comp.ships[idx].location.clone();
-                let (orbital_sid, surface_pid) = if let Some(pid) = loc.strip_prefix("ST:") {
-                    let has_planet = self.planets.contains_key(pid);
-                    (None, if has_planet { Some(pid.to_string()) } else { None })
+                let have = if loc.starts_with("ST:") {
+                    comp.station_qty(&loc, &fuel_item)
                 } else {
-                    (
-                        Some(
-                            self.planets
-                                .get(&loc)
-                                .map(|p| p.station_id.clone())
-                                .unwrap_or_else(|| format!("ST:{loc}")),
-                        ),
-                        None,
-                    )
+                    comp.ground_qty(&loc, &fuel_item)
                 };
-                let comp = self.companies.get_mut(company_id).unwrap();
-                if loc.starts_with("ST:") {
-                    let st_have = comp.station_qty(&loc, &fuel_item);
-                    let g_have = surface_pid
-                        .as_deref()
-                        .map(|pid| comp.ground_qty(pid, &fuel_item))
-                        .unwrap_or(0);
-                    if st_have + g_have < need {
-                        return Err((ERR_NOT_ENOUGH_RESOURCES, "insufficient fuel at station"));
-                    }
-                    let take_st = st_have.min(need);
-                    let take_g = need - take_st;
-                    if take_st > 0 {
-                        comp.add_station_qty(&loc, &fuel_item, -(take_st as i64));
-                    }
-                    if take_g > 0 {
-                        if let Some(pid) = surface_pid.as_deref() {
-                            comp.add_ground_qty(pid, &fuel_item, -(take_g as i64));
+                if have == 0 {
+                    return Err((ERR_NOT_ENOUGH_RESOURCES, "insufficient fuel at current location"));
+                }
+                let need = match amount {
+                    Some(a) => {
+                        let req = a.min(room);
+                        if have < req {
+                            return Err((ERR_NOT_ENOUGH_RESOURCES, "insufficient fuel at current location"));
                         }
+                        req
                     }
+                    None => room.min(have),
+                };
+                if loc.starts_with("ST:") {
+                    comp.add_station_qty(&loc, &fuel_item, -(need as i64));
                 } else {
-                    let g_have = comp.ground_qty(&loc, &fuel_item);
-                    let sid = orbital_sid.as_deref().unwrap_or("");
-                    let st_have = comp.station_qty(sid, &fuel_item);
-                    if g_have + st_have < need {
-                        return Err((
-                            ERR_NOT_ENOUGH_RESOURCES,
-                            "insufficient fuel on ground or orbital station",
-                        ));
-                    }
-                    let take_g = g_have.min(need);
-                    let take_st = need - take_g;
-                    if take_g > 0 {
-                        comp.add_ground_qty(&loc, &fuel_item, -(take_g as i64));
-                    }
-                    if take_st > 0 {
-                        comp.add_station_qty(sid, &fuel_item, -(take_st as i64));
-                    }
+                    comp.add_ground_qty(&loc, &fuel_item, -(need as i64));
                 }
                 comp.ships[idx].fuel = comp.ships[idx].fuel.saturating_add(need);
                 Ok(())
@@ -3394,6 +3432,135 @@ impl World {
                 }
             } else if let Some(b) = self.companies.get_mut(&fill.buyer_id) {
                 b.add_station_qty(&fill.station_id, &fill.item_id, fill.qty as i64);
+            }
+        }
+    }
+
+    fn push_tax_alert(alerts: &mut Vec<String>, msg: String) {
+        alerts.push(msg);
+        if alerts.len() > 5 {
+            let drain = alerts.len() - 5;
+            alerts.drain(0..drain);
+        }
+    }
+
+    /// Charge 0.02% (`2 bps`) per tick land tax on each planet where a company holds > 2 plots.
+    /// Cash shortfall automatically borrows from the home planet bank; overdue loans or
+    /// insufficient credit limit / bank liquidity trigger seizure of an excess plot on that planet.
+    fn process_land_tax(&mut self, tick: u64) {
+        const FREE_PLOTS_PER_PLANET: usize = 2;
+        const LAND_TAX_BPS_PER_TICK: u32 = 2; // 0.02% per tick
+
+        let cids: Vec<CompanyId> = self.companies.keys().cloned().collect();
+        for cid in cids {
+            let mut by_planet: HashMap<PlanetId, Vec<PlotId>> = HashMap::new();
+            for &plot_id in &self.companies[&cid].plots {
+                if let Some(pl) = self.plots.get(&plot_id) {
+                    by_planet.entry(pl.planet_id.clone()).or_default().push(plot_id);
+                }
+            }
+            let mut pids: Vec<PlanetId> = by_planet.keys().cloned().collect();
+            pids.sort();
+
+            for pid in pids {
+                let mut plot_ids = by_planet.remove(&pid).unwrap_or_default();
+                if plot_ids.len() <= FREE_PLOTS_PER_PLANET {
+                    continue;
+                }
+                let Some(land_px) = self.planets.get(&pid).map(|p| p.primary_land_price(self.cpi)) else {
+                    continue;
+                };
+                let excess = plot_ids.len() - FREE_PLOTS_PER_PLANET;
+                let unit_tax = bps_of(land_px, LAND_TAX_BPS_PER_TICK).max(1);
+                let tax_due = unit_tax.saturating_mul(excess as Money);
+                if tax_due <= 0 {
+                    continue;
+                }
+
+                let pay_cash = self.companies[&cid].cash.min(tax_due).max(0);
+                if pay_cash > 0 {
+                    if let Some(comp) = self.companies.get_mut(&cid) {
+                        debit_cash(&mut comp.cash, pay_cash);
+                    }
+                    if let Some(p) = self.planets.get_mut(&pid) {
+                        credit_cash(&mut p.treasury, pay_cash);
+                    }
+                }
+
+                let shortfall = tax_due.saturating_sub(pay_cash);
+                if shortfall <= 0 {
+                    continue;
+                }
+
+                let home_pid = self.companies[&cid].home_planet_id.clone();
+                let credit_limit = self.company_credit_limit(&cid);
+                let can_auto_borrow = {
+                    let comp = &self.companies[&cid];
+                    !comp.is_debt_overdue(tick)
+                        && comp.debt.checked_add(shortfall).is_some_and(|d| d <= credit_limit)
+                        && self.planets.get(&home_pid).is_some_and(|hp| hp.bank.reserves >= shortfall)
+                };
+
+                if can_auto_borrow {
+                    if let Some(hp) = self.planets.get_mut(&home_pid) {
+                        hp.bank.reserves -= shortfall;
+                        hp.bank.total_loans = hp.bank.total_loans.saturating_add(shortfall);
+                    }
+                    if let Some(p) = self.planets.get_mut(&pid) {
+                        credit_cash(&mut p.treasury, shortfall);
+                    }
+                    if let Some(comp) = self.companies.get_mut(&cid) {
+                        comp.debt = comp.debt.saturating_add(shortfall);
+                        if comp.debt_due_tick.is_none() {
+                            comp.debt_due_tick = Some(tick + LOAN_TERM_TICKS);
+                        }
+                        if comp.is_player && (tick % 24 == 0 || comp.tax_alerts.is_empty()) {
+                            Self::push_tax_alert(
+                                &mut comp.tax_alerts,
+                                format!(
+                                    "[T{tick}] 现金不足以缴纳 {pid} 地税（差额 {:.2} Cr），已自动转为母星贷款",
+                                    from_money(shortfall)
+                                ),
+                            );
+                        }
+                    }
+                } else {
+                    // Seize 1 excess plot on `pid` (prefer empty/lowest-development plot).
+                    plot_ids.sort_by_key(|id| {
+                        let used = self
+                            .plots
+                            .get(id)
+                            .map(|pl| pl.building_ids.len() + pl.jobs.len())
+                            .unwrap_or(0);
+                        (used, *id)
+                    });
+                    if let Some(&victim_plot_id) = plot_ids.first() {
+                        if let Some(victim_pl) = self.plots.remove(&victim_plot_id) {
+                            for bid in victim_pl.building_ids {
+                                self.buildings.remove(&bid);
+                            }
+                            if let Some(comp) = self.companies.get_mut(&cid) {
+                                comp.plots.retain(|&x| x != victim_plot_id);
+                                if comp.is_player {
+                                    Self::push_tax_alert(
+                                        &mut comp.tax_alerts,
+                                        format!(
+                                            "[T{tick}] 现金不足且贷款逾期或额度不足，{pid} 地块 #{victim_plot_id} 已被政府征收抵税"
+                                        ),
+                                    );
+                                }
+                            }
+                            if let Some(p) = self.planets.get_mut(&pid) {
+                                p.land_listings.retain(|l| l.plot_id != victim_plot_id);
+                                if let Some(tile) = p.surface_tiles.iter_mut().find(|t| t.plot_id == Some(victim_plot_id)) {
+                                    tile.owner_id = None;
+                                    tile.plot_id = None;
+                                }
+                                p.unclaimed_plots_remaining = p.unclaimed_plots_remaining.saturating_add(1);
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -4562,6 +4729,11 @@ impl World {
                 capacity: s.capacity(),
                 durability: s.durability,
                 location: s.location.clone(),
+                destination: self
+                    .in_flight
+                    .iter()
+                    .find(|f| f.ship_id == s.id)
+                    .map(|f| f.to.clone()),
                 busy_until: s.busy_until,
                 is_busy: s.is_busy(self.tick),
                 fuel: s.fuel,
@@ -4641,6 +4813,25 @@ impl World {
         }
         let station_storage_capacities = shared.station_storage_capacities.clone();
 
+        let mut land_tax_per_tick: Money = 0;
+        {
+            let mut counts_by_planet: HashMap<&str, usize> = HashMap::new();
+            for plot_id in &comp.plots {
+                if let Some(pl) = self.plots.get(plot_id) {
+                    *counts_by_planet.entry(pl.planet_id.as_str()).or_insert(0) += 1;
+                }
+            }
+            for (pid, cnt) in counts_by_planet {
+                if cnt > 2 {
+                    if let Some(p) = self.planets.get(pid) {
+                        let unit_tax = bps_of(p.primary_land_price(self.cpi), 2).max(1);
+                        land_tax_per_tick =
+                            land_tax_per_tick.saturating_add(unit_tax.saturating_mul((cnt - 2) as Money));
+                    }
+                }
+            }
+        }
+
         Some(WorldSnapshot {
             tick: self.tick,
             cpi: self.cpi,
@@ -4660,6 +4851,8 @@ impl World {
                 station_stores: comp.station_inv.clone(),
                 station_storage_used,
                 station_storage_capacities,
+                land_tax_per_tick,
+                tax_alerts: comp.tax_alerts.clone(),
                 open_orders,
             },
             systems: Arc::clone(&shared.systems),

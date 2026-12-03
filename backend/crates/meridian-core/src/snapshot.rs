@@ -91,6 +91,8 @@ pub struct ShipView {
     pub capacity: u32,
     pub durability: f64,
     pub location: String,
+    #[serde(default)]
+    pub destination: Option<String>,
     pub busy_until: u64,
     pub is_busy: bool,
     #[serde(default)]
@@ -210,6 +212,10 @@ pub struct SelfView {
     pub station_storage_used: HashMap<StationId, u32>,
     #[serde(default)]
     pub station_storage_capacities: HashMap<StationId, u32>,
+    #[serde(default)]
+    pub land_tax_per_tick: Money,
+    #[serde(default)]
+    pub tax_alerts: Vec<String>,
     pub open_orders: Vec<Order>,
 }
 
