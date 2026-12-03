@@ -572,7 +572,10 @@ export const FleetPanel: React.FC<PaneProps> = ({ openTemp }) => {
               {activeShip.is_busy ? (
                 <div className="space-y-1.5 py-1.5">
                   <div className="text-[11px] text-amber-300/90">
-                    飞船正在前往 {world.locationLabel(activeShip.location)}（剩余 {activeEta} 回合），抵达卸货后方可再次调度。
+                    {activeShip.destination
+                      ? `飞船正在从 ${world.locationLabel(activeShip.location)} 前往 ${world.locationLabel(activeShip.destination)}`
+                      : `飞船正在前往 ${world.locationLabel(activeShip.location)}`}
+                    （剩余 {activeEta} 回合），抵达卸货后方可再次调度。
                   </div>
                   <div className="flex flex-wrap gap-1.5">
                     {Object.entries(activeShip.cargo ?? {}).filter(([, q]) => (q || 0) > 0).length === 0 ? (

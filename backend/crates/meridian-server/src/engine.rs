@@ -1,7 +1,7 @@
 //! GameEngine host managing World state, SimulationRunner, SQLite WAL persistence,
 //! NPC evolutionary replenishment, and WebSocket tick event broadcasts.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -184,6 +184,8 @@ pub struct GameEngine {
     pub auth: crate::auth::AuthLimiter,
     /// 服务端运行时遥测与经济趋势采样
     pub telemetry: TelemetryTracker,
+    /// Per-company sliding 50-tick history of `(tick, net_liquid, estimated_assets)` for admin growth metrics.
+    company_asset_history: HashMap<String, VecDeque<(u64, f64, f64)>>,
 }
 
 impl Drop for GameEngine {
@@ -302,6 +304,7 @@ impl GameEngine {
                 events_tx,
                 auth: crate::auth::AuthLimiter::default(),
                 telemetry: TelemetryTracker::default(),
+                company_asset_history: HashMap::new(),
             };
             // Heal cohort if an older DB has fewer than the minimum active NPC floor (respecting 90% plot cap)
             let floor = 36.min(engine.max_npcs);
@@ -342,6 +345,7 @@ impl GameEngine {
             events_tx,
             auth: crate::auth::AuthLimiter::default(),
             telemetry: TelemetryTracker::default(),
+            company_asset_history: HashMap::new(),
         })
     }
 
@@ -869,6 +873,7 @@ impl GameEngine {
             );
         }
 
+        self.record_company_asset_history();
         if let Some(ref b) = bcast {
             let _ = self.events_tx.send(b.clone());
         }
@@ -1587,6 +1592,90 @@ impl GameEngine {
         Ok(new_cash)
     }
 
+    fn estimate_company_assets(&self, c: &meridian_core::Company) -> (f64, f64) {
+        let net_liquid = from_money(c.cash + c.savings - c.debt);
+        let mut plots_val = 0.0f64;
+        let mut blds_val = 0.0f64;
+        let cpi = self.world.cpi.max(0.25);
+        for pid in &c.plots {
+            let Some(pl) = self.world.plots.get(pid) else {
+                continue;
+            };
+            if let Some(p) = self.world.planets.get(&pl.planet_id) {
+                plots_val += from_money(p.primary_land_price(self.world.cpi));
+            }
+            let sid = format!("ST:{}", pl.planet_id);
+            for bid in &pl.building_ids {
+                if let Some(b) = self.world.buildings.get(bid) {
+                    if let Some(bd) = self.world.catalog.buildings.get(&b.building_type) {
+                        let mat_val: f64 = bd
+                            .build_cost
+                            .iter()
+                            .map(|io| from_money(self.world.reference_price_for(&sid, &io.item)) * io.qty as f64)
+                            .sum();
+                        let dur_ratio = (b.durability / 100.0).clamp(0.1, 1.0);
+                        blds_val += (mat_val + 80.0 * cpi) * dur_ratio;
+                    }
+                }
+            }
+        }
+        let home_sid = format!("ST:{}", c.home_planet_id);
+        let mut ships_val = 0.0f64;
+        let mut inv_val = 0.0f64;
+        for s in &c.ships {
+            let hull_px = from_money(self.world.reference_price_for(&home_sid, s.size.item_id()));
+            ships_val += hull_px * (s.durability / 100.0).clamp(0.25, 1.0);
+            let cargo_sid = if s.location.starts_with("ST:") {
+                s.location.clone()
+            } else {
+                format!("ST:{}", s.location)
+            };
+            for (it, &q) in &s.cargo {
+                if q > 0 {
+                    inv_val += from_money(self.world.reference_price_for(&cargo_sid, it)) * q as f64;
+                }
+            }
+        }
+        for (pid, m) in &c.ground_inv {
+            let sid = format!("ST:{pid}");
+            for (it, &q) in m {
+                if q > 0 {
+                    inv_val += from_money(self.world.reference_price_for(&sid, it)) * q as f64;
+                }
+            }
+        }
+        for (sid, m) in &c.station_inv {
+            for (it, &q) in m {
+                if q > 0 {
+                    inv_val += from_money(self.world.reference_price_for(sid, it)) * q as f64;
+                }
+            }
+        }
+        (net_liquid, net_liquid + plots_val + blds_val + ships_val + inv_val)
+    }
+
+    fn record_company_asset_history(&mut self) {
+        let tick = self.world.tick;
+        let samples: Vec<(String, f64, f64)> = self
+            .world
+            .companies
+            .values()
+            .map(|c| {
+                let (liq, assets) = self.estimate_company_assets(c);
+                (c.id.clone(), liq, assets)
+            })
+            .collect();
+        self.company_asset_history
+            .retain(|cid, _| self.world.companies.contains_key(cid));
+        for (cid, liq, assets) in samples {
+            let hist = self.company_asset_history.entry(cid).or_default();
+            hist.push_back((tick, liq, assets));
+            while hist.len() > 51 {
+                hist.pop_front();
+            }
+        }
+    }
+
     pub fn admin_overview(&mut self) -> serde_json::Value {
         let ov_t0 = Instant::now();
         let mut order_counts_by_owner: HashMap<String, usize> = HashMap::new();
@@ -1808,6 +1897,33 @@ impl GameEngine {
                     })
                     .collect();
 
+                let (net_liquid_f, estimated_assets) = self.estimate_company_assets(c);
+                let cur_tick = self.world.tick;
+                let (cash_g_50, assets_g_50, cash_pct_50, assets_pct_50, growth_win) = self
+                    .company_asset_history
+                    .get(&c.id)
+                    .and_then(|hist| {
+                        hist.iter()
+                            .find(|(t, _, _)| cur_tick.saturating_sub(*t) <= 50)
+                            .or_else(|| hist.front())
+                    })
+                    .map(|(old_t, old_liq, old_assets)| {
+                        let dg_cash = net_liquid_f - *old_liq;
+                        let dg_assets = estimated_assets - *old_assets;
+                        let pct_cash = if old_liq.abs() > 1.0 {
+                            (dg_cash / old_liq.abs()) * 100.0
+                        } else {
+                            0.0
+                        };
+                        let pct_assets = if old_assets.abs() > 1.0 {
+                            (dg_assets / old_assets.abs()) * 100.0
+                        } else {
+                            0.0
+                        };
+                        (dg_cash, dg_assets, pct_cash, pct_assets, cur_tick.saturating_sub(*old_t))
+                    })
+                    .unwrap_or((0.0, 0.0, 0.0, 0.0, 0));
+
                 serde_json::json!({
                     "id": c.id,
                     "name": c.name,
@@ -1817,7 +1933,13 @@ impl GameEngine {
                     "cash": from_money(c.cash),
                     "savings": from_money(c.savings),
                     "debt": from_money(c.debt),
-                    "net_liquid": from_money(c.cash + c.savings - c.debt),
+                    "net_liquid": net_liquid_f,
+                    "estimated_assets": estimated_assets,
+                    "cash_growth_50t": cash_g_50,
+                    "assets_growth_50t": assets_g_50,
+                    "cash_growth_pct_50t": cash_pct_50,
+                    "assets_growth_pct_50t": assets_pct_50,
+                    "growth_window_ticks": growth_win,
                     "distress_ticks": c.distress_ticks,
                     "open_orders": open_orders_by_owner.get(&c.id).cloned().unwrap_or_default(),
                     "plots_count": c.plots.len(),

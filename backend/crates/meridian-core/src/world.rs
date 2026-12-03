@@ -1176,7 +1176,7 @@ impl World {
 
     /// Unit-price reference for a book: CPI-scaled catalog replacement-cost anchor
     /// (with a 1-credit floor) instead of self-anchoring `last_trade_price`.
-    fn reference_price_for(&self, _station_id: &str, item_id: &str) -> Money {
+    pub fn reference_price_for(&self, _station_id: &str, item_id: &str) -> Money {
         self.catalog
             .items
             .get(item_id)
@@ -3536,16 +3536,70 @@ impl World {
                     });
                     if let Some(&victim_plot_id) = plot_ids.first() {
                         if let Some(victim_pl) = self.plots.remove(&victim_plot_id) {
+                            let sid = format!("ST:{pid}");
+                            let mut bld_val: Money = 0;
                             for bid in victim_pl.building_ids {
-                                self.buildings.remove(&bid);
+                                if let Some(b) = self.buildings.remove(&bid) {
+                                    if let Some(bdef) = self.catalog.buildings.get(&b.building_type) {
+                                        let mat_sum: Money = bdef
+                                            .build_cost
+                                            .iter()
+                                            .map(|c| {
+                                                self.reference_price_for(&sid, &c.item)
+                                                    .saturating_mul(c.qty as Money)
+                                            })
+                                            .sum();
+                                        let fee_m = to_money(80.0 * self.cpi.max(0.25));
+                                        let dur_ratio = (b.durability / 100.0).clamp(0.1, 1.0);
+                                        let val = (((mat_sum.saturating_add(fee_m)) as f64) * dur_ratio) as Money;
+                                        bld_val = bld_val.saturating_add(val);
+                                    }
+                                }
                             }
+                            // Compensate 80% of (current planet land price + building salvage value);
+                            // planet treasury pays what it can and system covers any treasury shortfall.
+                            let total_comp = (land_px.saturating_add(bld_val).saturating_mul(80) / 100).max(0);
+                            let avail_treasury = self.planets.get(&pid).map(|p| p.treasury.max(0)).unwrap_or(0);
+                            let from_treasury = total_comp.min(avail_treasury);
+                            if from_treasury > 0 {
+                                if let Some(p) = self.planets.get_mut(&pid) {
+                                    p.treasury -= from_treasury;
+                                }
+                            }
+                            let pay_tax = total_comp.min(shortfall);
+                            if pay_tax > 0 {
+                                if let Some(p) = self.planets.get_mut(&pid) {
+                                    credit_cash(&mut p.treasury, pay_tax);
+                                }
+                            }
+                            let after_tax = total_comp.saturating_sub(pay_tax);
+                            let cur_debt = self.companies.get(&cid).map(|c| c.debt.max(0)).unwrap_or(0);
+                            let repay_debt = after_tax.min(cur_debt);
+                            if repay_debt > 0 {
+                                if let Some(hp) = self.planets.get_mut(&home_pid) {
+                                    credit_cash(&mut hp.bank.reserves, repay_debt);
+                                    hp.bank.total_loans = hp.bank.total_loans.saturating_sub(repay_debt);
+                                }
+                            }
+                            let cash_refund = after_tax.saturating_sub(repay_debt);
                             if let Some(comp) = self.companies.get_mut(&cid) {
                                 comp.plots.retain(|&x| x != victim_plot_id);
+                                comp.debt = comp.debt.saturating_sub(repay_debt);
+                                if comp.debt == 0 {
+                                    comp.debt_due_tick = None;
+                                }
+                                if cash_refund > 0 {
+                                    credit_cash(&mut comp.cash, cash_refund);
+                                }
                                 if comp.is_player {
                                     Self::push_tax_alert(
                                         &mut comp.tax_alerts,
                                         format!(
-                                            "[T{tick}] 现金不足且贷款逾期或额度不足，{pid} 地块 #{victim_plot_id} 已被政府征收抵税"
+                                            "[T{tick}] {pid} 地块 #{victim_plot_id} 已被征收：补偿 {:.2} Cr（抵税 {:.2}，还贷 {:.2}，退现 {:.2}）",
+                                            from_money(total_comp),
+                                            from_money(pay_tax),
+                                            from_money(repay_debt),
+                                            from_money(cash_refund),
                                         ),
                                     );
                                 }

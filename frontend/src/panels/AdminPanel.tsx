@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { RefreshCw, Pause, Play, SkipForward, RotateCcw, Coins, ShieldAlert } from 'lucide-react';
+import { RefreshCw, Pause, Play, SkipForward, RotateCcw, Coins, ShieldAlert, ArrowUpDown } from 'lucide-react';
 import { accountApi, api } from '../api/client';
 import type { PaneProps } from '../layout/paneRegistry';
+import { SearchSelect } from '../components/SearchSelect';
 import { useCatalogIndex } from '../entities/hooks';
 import { useSessionStore } from '../store/useSessionStore';
 
@@ -44,6 +45,12 @@ interface AdminCompanyRow {
   savings: number;
   debt: number;
   net_liquid: number;
+  estimated_assets?: number;
+  cash_growth_50t?: number;
+  assets_growth_50t?: number;
+  cash_growth_pct_50t?: number;
+  assets_growth_pct_50t?: number;
+  growth_window_ticks?: number;
   distress_ticks: number;
   plots_count: number;
   plots?: Array<{
@@ -222,6 +229,19 @@ export const AdminPanel: React.FC<PaneProps> = () => {
   // Company & Orders tab state
   const [compFilter, setCompFilter] = useState<'all' | 'player' | 'npc'>('all');
   const [compQuery, setCompQuery] = useState('');
+  const [compSortKey, setCompSortKey] = useState<
+    | 'estimated_assets'
+    | 'net_liquid'
+    | 'cash'
+    | 'debt'
+    | 'assets_growth_50t'
+    | 'cash_growth_50t'
+    | 'plots_count'
+    | 'buildings_count'
+    | 'ships_count'
+    | 'open_orders_count'
+  >('estimated_assets');
+  const [compSortDir, setCompSortDir] = useState<'desc' | 'asc'>('desc');
   const [selectedCompId, setSelectedCompId] = useState<string | null>(null);
   const [grantAmount, setGrantAmount] = useState('10000');
 
@@ -273,13 +293,43 @@ export const AdminPanel: React.FC<PaneProps> = () => {
   const companies = useMemo(() => data?.companies ?? [], [data?.companies]);
   const filteredCompanies = useMemo(() => {
     const q = compQuery.trim().toLowerCase();
-    return companies.filter((c) => {
+    const list = companies.filter((c) => {
       if (compFilter === 'player' && !c.is_player) return false;
       if (compFilter === 'npc' && c.is_player) return false;
       if (!q) return true;
       return c.id.toLowerCase().includes(q) || c.name.toLowerCase().includes(q);
     });
-  }, [companies, compFilter, compQuery]);
+    const metricOf = (c: AdminCompanyRow): number => {
+      switch (compSortKey) {
+        case 'estimated_assets':
+          return c.estimated_assets ?? c.net_liquid;
+        case 'net_liquid':
+          return c.net_liquid;
+        case 'cash':
+          return c.cash;
+        case 'debt':
+          return c.debt;
+        case 'assets_growth_50t':
+          return c.assets_growth_50t ?? 0;
+        case 'cash_growth_50t':
+          return c.cash_growth_50t ?? 0;
+        case 'plots_count':
+          return c.plots_count ?? 0;
+        case 'buildings_count':
+          return c.buildings?.length ?? 0;
+        case 'ships_count':
+          return c.ships?.length ?? 0;
+        case 'open_orders_count':
+          return c.open_orders_count ?? 0;
+      }
+    };
+    const dir = compSortDir === 'desc' ? -1 : 1;
+    return [...list].sort((a, b) => {
+      const diff = metricOf(a) - metricOf(b);
+      if (Math.abs(diff) > 1e-9) return diff * dir;
+      return a.id.localeCompare(b.id);
+    });
+  }, [companies, compFilter, compQuery, compSortKey, compSortDir]);
 
   const selectedCompany = useMemo(() => {
     if (selectedCompId) {
@@ -545,29 +595,68 @@ export const AdminPanel: React.FC<PaneProps> = () => {
                     </button>
                   ))}
                 </div>
+                <div className="flex items-center gap-1 text-[10px]">
+                  <SearchSelect
+                    value={compSortKey}
+                    onChange={(id) => setCompSortKey(id as typeof compSortKey)}
+                    options={[
+                      { id: 'estimated_assets', label: '排序：总资产预估' },
+                      { id: 'assets_growth_50t', label: '排序：50t 资产增速' },
+                      { id: 'cash_growth_50t', label: '排序：50t 资金增速' },
+                      { id: 'net_liquid', label: '排序：净流动资金' },
+                      { id: 'cash', label: '排序：可用现金' },
+                      { id: 'debt', label: '排序：银行贷款' },
+                      { id: 'plots_count', label: '排序：地块数' },
+                      { id: 'buildings_count', label: '排序：建筑数' },
+                      { id: 'ships_count', label: '排序：飞船数' },
+                      { id: 'open_orders_count', label: '排序：挂单数' },
+                    ]}
+                    placeholder="排序方式…"
+                    className="flex-1 min-w-0"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setCompSortDir((d) => (d === 'desc' ? 'asc' : 'desc'))}
+                    title={compSortDir === 'desc' ? '当前降序，点击切换升序' : '当前升序，点击切换降序'}
+                    className="px-1.5 py-0.5 border border-slate-700 bg-[#13171f] hover:border-sky-400/50 rounded-sm text-slate-300 flex items-center gap-0.5 shrink-0"
+                  >
+                    <ArrowUpDown className="w-3 h-3" />
+                    <span>{compSortDir === 'desc' ? '降' : '升'}</span>
+                  </button>
+                </div>
               </div>
               <div className="flex-1 overflow-auto divide-y divide-slate-800/60">
-                {filteredCompanies.map((c) => (
-                  <button
-                    key={c.id}
-                    onClick={() => setSelectedCompId(c.id)}
-                    className={`w-full text-left px-2.5 py-1.5 transition ${
-                      selectedCompany?.id === c.id ? 'bg-sky-500/15' : 'hover:bg-slate-800/40'
-                    }`}
-                  >
-                    <div className="flex justify-between items-center">
-                      <span className="font-medium text-slate-100 truncate">
-                        {c.is_player ? '👤 ' : '🤖 '}
-                        {c.name}
-                      </span>
-                      <span className="mono text-[9px] text-slate-400">{c.id}</span>
-                    </div>
-                    <div className="flex justify-between mono text-[9px] text-slate-400 mt-0.5">
-                      <span>现金 {fmt(c.cash, 0)} Cr</span>
-                      <span>挂单 {c.open_orders_count} · 厂 {c.buildings?.length ?? 0}</span>
-                    </div>
-                  </button>
-                ))}
+                {filteredCompanies.map((c) => {
+                  const estAssets = c.estimated_assets ?? c.net_liquid;
+                  const ag50 = c.assets_growth_50t ?? 0;
+                  return (
+                    <button
+                      key={c.id}
+                      onClick={() => setSelectedCompId(c.id)}
+                      className={`w-full text-left px-2.5 py-1.5 transition ${
+                        selectedCompany?.id === c.id ? 'bg-sky-500/15' : 'hover:bg-slate-800/40'
+                      }`}
+                    >
+                      <div className="flex justify-between items-center">
+                        <span className="font-medium text-slate-100 truncate">
+                          {c.is_player ? '👤 ' : '🤖 '}
+                          {c.name}
+                        </span>
+                        <span className="mono text-[9px] text-slate-400">{c.id}</span>
+                      </div>
+                      <div className="flex justify-between mono text-[9px] text-slate-400 mt-0.5">
+                        <span>资产 {fmt(estAssets, 0)} · 现 {fmt(c.cash, 0)}</span>
+                        <span className={ag50 >= 0 ? 'text-emerald-400' : 'text-rose-400'}>
+                          50t {ag50 >= 0 ? '+' : ''}{fmt(ag50, 0)}
+                        </span>
+                      </div>
+                      <div className="flex justify-between mono text-[9px] text-slate-500">
+                        <span>地 {c.plots_count} · 厂 {c.buildings?.length ?? 0} · 船 {c.ships?.length ?? 0}</span>
+                        <span>挂单 {c.open_orders_count}</span>
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
@@ -584,6 +673,27 @@ export const AdminPanel: React.FC<PaneProps> = () => {
                     </div>
                     <div className="mono text-[10px] text-slate-400 mt-1">
                       现金 <span className="text-emerald-300">{fmt(selectedCompany.cash, 2)}</span> · 存款 {fmt(selectedCompany.savings, 0)} · 贷款 {fmt(selectedCompany.debt, 0)} · 净流动 {fmt(selectedCompany.net_liquid, 0)} Cr
+                    </div>
+                    <div className="mono text-[10px] text-slate-400 mt-0.5 flex flex-wrap gap-x-3">
+                      <span>
+                        总资产预估 <strong className="text-sky-300">{fmt(selectedCompany.estimated_assets ?? selectedCompany.net_liquid, 0)}</strong> Cr
+                      </span>
+                      <span>
+                        资金增速({selectedCompany.growth_window_ticks ?? 0}t){' '}
+                        <strong className={(selectedCompany.cash_growth_50t ?? 0) >= 0 ? 'text-emerald-300' : 'text-rose-300'}>
+                          {(selectedCompany.cash_growth_50t ?? 0) >= 0 ? '+' : ''}
+                          {fmt(selectedCompany.cash_growth_50t ?? 0, 0)} ({(selectedCompany.cash_growth_pct_50t ?? 0) >= 0 ? '+' : ''}
+                          {fmt(selectedCompany.cash_growth_pct_50t ?? 0, 2)}%)
+                        </strong>
+                      </span>
+                      <span>
+                        资产增速({selectedCompany.growth_window_ticks ?? 0}t){' '}
+                        <strong className={(selectedCompany.assets_growth_50t ?? 0) >= 0 ? 'text-emerald-300' : 'text-rose-300'}>
+                          {(selectedCompany.assets_growth_50t ?? 0) >= 0 ? '+' : ''}
+                          {fmt(selectedCompany.assets_growth_50t ?? 0, 0)} ({(selectedCompany.assets_growth_pct_50t ?? 0) >= 0 ? '+' : ''}
+                          {fmt(selectedCompany.assets_growth_pct_50t ?? 0, 2)}%)
+                        </strong>
+                      </span>
                     </div>
                   </div>
                   {/* Grant Cash Box */}
