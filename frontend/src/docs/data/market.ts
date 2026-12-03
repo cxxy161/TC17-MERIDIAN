@@ -369,7 +369,7 @@ export const MARKET_ENTRIES: DocEntry[] = [
     blocks: [
       {
         kind: 'prose',
-        text: '在指定空间站按固定单价提交限价买单或卖单。卖单在普通物品上要求对应 `stationId` 库存充足；即时物品（`power`、`disposal_cert`）在行星轨道站库存不足时允许自动从对应行星地面仓补扣。',
+        text: '在指定空间站按固定单价提交限价买单或卖单。卖单在普通物品上要求对应 `stationId` 库存充足；即时物品（`power` 等带 `power`/`waste_service` 标签物品）在行星轨道站库存不足时允许自动从对应行星地面仓补扣。',
       },
       {
         kind: 'syntax',

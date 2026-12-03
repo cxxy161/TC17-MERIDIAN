@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { AlertTriangle } from 'lucide-react';
+import React, { useCallback, useMemo, useState } from 'react';
+import { AlertTriangle, ArrowDown, ArrowUp, Pin } from 'lucide-react';
 import type { PaneProps } from '../layout/paneRegistry';
 import { useCatalogIndex, useWorldIndex } from '../entities/hooks';
 import { useGameStore } from '../store/useGameStore';
@@ -28,12 +28,72 @@ type FactoryRow =
  * planet and the pending build type live in `params`; the building/recipe pickers are the shared
  * `SearchSelect`; recipes come from the prebuilt `recipesByBuilding` index.
  */
+const PINNED_STORAGE_KEY = 'meridian.factory.pinned.v1';
+const ORDER_STORAGE_KEY = 'meridian.factory.order.v1';
+const SORT_STORAGE_KEY = 'meridian.factory.sort.v1';
+
+type FactorySortMode = 'custom' | 'default' | 'tier_desc' | 'tier_asc' | 'name';
+type FactoryCategoryFilter = 'all' | 'running' | 'stalled' | 'paused' | 'sites' | 'slots';
+
+function loadNumberList(key: string): number[] {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((x): x is number => typeof x === 'number') : [];
+  } catch {
+    return [];
+  }
+}
+
+function loadSortMode(): FactorySortMode {
+  try {
+    const raw = localStorage.getItem(SORT_STORAGE_KEY);
+    if (raw === 'custom' || raw === 'default' || raw === 'tier_desc' || raw === 'tier_asc' || raw === 'name') {
+      return raw;
+    }
+  } catch {
+    // ignore
+  }
+  return 'custom';
+}
+
 export const FactoryPanel: React.FC<PaneProps> = ({ params, setParams, openTemp }) => {
   const catalog = useCatalogIndex();
   const world = useWorldIndex();
   const state = useGameStore((s) => s.state);
   const sendIntent = useGameStore((s) => s.sendIntent);
   const [confirmDemolishId, setConfirmDemolishId] = useState<number | null>(null);
+  const [catFilter, setCatFilter] = useState<FactoryCategoryFilter>('all');
+  const [typeFilter, setTypeFilter] = useState<string>('all');
+  const [sortMode, setSortMode] = useState<FactorySortMode>(loadSortMode);
+  const [pinnedIds, setPinnedIds] = useState<number[]>(() => loadNumberList(PINNED_STORAGE_KEY));
+  const [customOrder, setCustomOrder] = useState<number[]>(() => loadNumberList(ORDER_STORAGE_KEY));
+
+  const pinnedSet = useMemo(() => new Set(pinnedIds), [pinnedIds]);
+
+  const togglePin = useCallback((buildingId: number) => {
+    setPinnedIds((prev) => {
+      const next = prev.includes(buildingId)
+        ? prev.filter((id) => id !== buildingId)
+        : [buildingId, ...prev];
+      try {
+        localStorage.setItem(PINNED_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
+
+  const changeSortMode = useCallback((mode: FactorySortMode) => {
+    setSortMode(mode);
+    try {
+      localStorage.setItem(SORT_STORAGE_KEY, mode);
+    } catch {
+      // ignore
+    }
+  }, []);
 
   const writable = !READ_ONLY_OBSERVATION_MODE;
   const planetId = params.planetId;
@@ -143,17 +203,116 @@ export const FactoryPanel: React.FC<PaneProps> = ({ params, setParams, openTemp 
     return map;
   }, [state, planetId]);
 
+  const ownedBuildingTypes = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const list of buildingsByPlot.values()) {
+      for (const b of list) {
+        counts.set(b.building_type, (counts.get(b.building_type) ?? 0) + 1);
+      }
+    }
+    return Array.from(counts.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+  }, [buildingsByPlot]);
+
+  const isBuildingStalled = useCallback(
+    (b: BuildingView): boolean => {
+      if (!b.active) return false;
+      if (b.stall_reason) return true;
+      if (b.progress !== 0) return false;
+      const recipeDef = catalog.recipe(b.recipe_id);
+      if (!recipeDef) return false;
+      const groundStore = state?.player_snapshot?.planets?.[b.planet_id]?.ground_store ?? {};
+      if (recipeDef.power_cost > 0 && (groundStore.power ?? 0) < recipeDef.power_cost) return true;
+      return recipeDef.inputs.some((inp) => inp.item !== 'waste' && (groundStore[inp.item] ?? 0) < inp.qty);
+    },
+    [catalog, state],
+  );
+
+  const orderedBuildingIds = useMemo(() => {
+    const allBuildings: BuildingView[] = [];
+    for (const plot of plots) {
+      for (const b of buildingsByPlot.get(plot.id) ?? []) {
+        allBuildings.push(b);
+      }
+    }
+    const orderIdx = new Map<number, number>();
+    customOrder.forEach((id, i) => orderIdx.set(id, i));
+    allBuildings.sort((a, b) => {
+      const ap = pinnedSet.has(a.id) ? 0 : 1;
+      const bp = pinnedSet.has(b.id) ? 0 : 1;
+      if (ap !== bp) return ap - bp;
+      if (sortMode === 'custom') {
+        const ai = orderIdx.get(a.id) ?? Number.MAX_SAFE_INTEGER;
+        const bi = orderIdx.get(b.id) ?? Number.MAX_SAFE_INTEGER;
+        if (ai !== bi) return ai - bi;
+        return a.id - b.id;
+      }
+      if (sortMode === 'tier_desc') return (b.tier ?? 1) - (a.tier ?? 1) || a.id - b.id;
+      if (sortMode === 'tier_asc') return (a.tier ?? 1) - (b.tier ?? 1) || a.id - b.id;
+      if (sortMode === 'name') {
+        return catalog.buildingName(a.building_type).localeCompare(catalog.buildingName(b.building_type), 'zh-CN') || a.id - b.id;
+      }
+      return a.plot_id - b.plot_id || a.id - b.id;
+    });
+    return allBuildings.map((b) => b.id);
+  }, [plots, buildingsByPlot, customOrder, pinnedSet, sortMode, catalog]);
+
+  const moveBuilding = useCallback(
+    (buildingId: number, dir: -1 | 1) => {
+      if (sortMode !== 'custom') changeSortMode('custom');
+      const base = [...orderedBuildingIds];
+      const idx = base.indexOf(buildingId);
+      const targetIdx = idx + dir;
+      if (idx < 0 || targetIdx < 0 || targetIdx >= base.length) return;
+      [base[idx], base[targetIdx]] = [base[targetIdx], base[idx]];
+      setCustomOrder(base);
+      try {
+        localStorage.setItem(ORDER_STORAGE_KEY, JSON.stringify(base));
+      } catch {
+        // ignore
+      }
+    },
+    [orderedBuildingIds, sortMode, changeSortMode],
+  );
+
   const rows = useMemo<FactoryRow[]>(() => {
     const out: FactoryRow[] = [];
+    const plotById = new Map<number, PlotView>();
+    const buildingById = new Map<number, BuildingView>();
     for (const plot of plots) {
-      const list = buildingsByPlot.get(plot.id) ?? [];
-      for (const building of list) out.push({ kind: 'building', plot, building });
-      const sites = sitesByPlot.get(plot.id) ?? [];
-      for (const site of sites) out.push({ kind: 'site', plot, site });
-      if (plot.used_slots < plot.capacity) out.push({ kind: 'slot', plot });
+      plotById.set(plot.id, plot);
+      for (const b of buildingsByPlot.get(plot.id) ?? []) {
+        buildingById.set(b.id, b);
+      }
+    }
+
+    if (catFilter !== 'sites' && catFilter !== 'slots') {
+      for (const bid of orderedBuildingIds) {
+        const building = buildingById.get(bid);
+        if (!building) continue;
+        const plot = plotById.get(building.plot_id);
+        if (!plot) continue;
+        if (typeFilter !== 'all' && building.building_type !== typeFilter) continue;
+        if (catFilter === 'running' && (!building.active || isBuildingStalled(building))) continue;
+        if (catFilter === 'stalled' && !isBuildingStalled(building)) continue;
+        if (catFilter === 'paused' && building.active) continue;
+        out.push({ kind: 'building', plot, building });
+      }
+    }
+
+    if (typeFilter === 'all' && (catFilter === 'all' || catFilter === 'sites')) {
+      for (const plot of plots) {
+        for (const site of sitesByPlot.get(plot.id) ?? []) {
+          out.push({ kind: 'site', plot, site });
+        }
+      }
+    }
+    if (typeFilter === 'all' && (catFilter === 'all' || catFilter === 'slots')) {
+      for (const plot of plots) {
+        if (plot.used_slots < plot.capacity) out.push({ kind: 'slot', plot });
+      }
     }
     return out;
-  }, [plots, buildingsByPlot, sitesByPlot]);
+  }, [plots, buildingsByPlot, sitesByPlot, orderedBuildingIds, catFilter, typeFilter, isBuildingStalled]);
 
   const stats = useMemo(() => {
     let buildingCount = 0;
@@ -268,7 +427,33 @@ export const FactoryPanel: React.FC<PaneProps> = ({ params, setParams, openTemp 
               </span>
             )}
           </span>
-          <div className="ml-auto flex items-center gap-1.5 shrink-0">
+          <div className="ml-auto flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => togglePin(b.id)}
+              title={pinnedSet.has(b.id) ? '取消置顶' : '置顶此工厂'}
+              className={`pill-btn p-0.5 ${
+                pinnedSet.has(b.id) ? 'text-amber-300 border-amber-500/50 bg-amber-500/15' : 'text-slate-500'
+              }`}
+            >
+              <Pin className="w-3 h-3" />
+            </button>
+            <button
+              type="button"
+              onClick={() => moveBuilding(b.id, -1)}
+              title="上移排序"
+              className="pill-btn p-0.5 text-slate-500 hover:text-slate-200"
+            >
+              <ArrowUp className="w-3 h-3" />
+            </button>
+            <button
+              type="button"
+              onClick={() => moveBuilding(b.id, 1)}
+              title="下移排序"
+              className="pill-btn p-0.5 text-slate-500 hover:text-slate-200"
+            >
+              <ArrowDown className="w-3 h-3" />
+            </button>
             {writable ? (
               <>
                 <SearchSelect
@@ -488,9 +673,50 @@ export const FactoryPanel: React.FC<PaneProps> = ({ params, setParams, openTemp 
         </span>
       </div>
 
-      <div className="px-2 py-1 bg-[#252e3b] border-b border-slate-800/80 flex items-center justify-between text-[9px] text-slate-500 shrink-0">
-        <span>每行一栋设施或建造中工地；虚线行为该地块的剩余槽位，可直接建造所选类型</span>
-        <span>回合 {world.tick} · {planet.population > 0 ? `人口 ${Math.round(planet.population).toLocaleString()}` : '无人'}</span>
+      <div className="px-2 py-1 bg-[#252e3b] border-b border-slate-800/80 flex flex-wrap items-center gap-1.5 text-[10px] shrink-0">
+        {([
+          ['all', '全部'],
+          ['running', '运行中'],
+          ['stalled', '停产'],
+          ['paused', '待机'],
+          ['sites', '在建'],
+          ['slots', '空槽位'],
+        ] as const).map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            onClick={() => setCatFilter(key)}
+            className={`pill-btn py-0 text-[9.5px] ${catFilter === key ? 'active text-sky-300 border-sky-500/50' : 'text-slate-400'}`}
+          >
+            {label}
+          </button>
+        ))}
+        <select
+          value={typeFilter}
+          onChange={(e) => setTypeFilter(e.target.value)}
+          className="bg-[#161c24] border border-slate-700 rounded-sm px-1.5 py-0 text-[9.5px] text-slate-200 outline-none"
+        >
+          <option value="all">全部类型 ({stats.buildingCount})</option>
+          {ownedBuildingTypes.map(([bt, cnt]) => (
+            <option key={bt} value={bt}>
+              {catalog.buildingName(bt)} ({cnt})
+            </option>
+          ))}
+        </select>
+        <select
+          value={sortMode}
+          onChange={(e) => changeSortMode(e.target.value as FactorySortMode)}
+          className="bg-[#161c24] border border-slate-700 rounded-sm px-1.5 py-0 text-[9.5px] text-slate-200 outline-none"
+        >
+          <option value="custom">自定义排序</option>
+          <option value="default">按地块默认</option>
+          <option value="tier_desc">等级 T↓</option>
+          <option value="tier_asc">等级 T↑</option>
+          <option value="name">按名称</option>
+        </select>
+        <span className="ml-auto text-[9px] text-slate-500">
+          回合 {world.tick} · {planet.population > 0 ? `人口 ${Math.round(planet.population).toLocaleString()}` : '无人'}
+        </span>
       </div>
 
       <VirtualList

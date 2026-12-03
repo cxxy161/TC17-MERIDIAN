@@ -305,6 +305,76 @@ interface ExtDirHandle {
   name: string;
   entries: () => AsyncIterable<[string, ExtFileHandle | { kind: 'directory'; name: string }]>;
   getFileHandle: (name: string, options?: { create?: boolean }) => Promise<ExtFileHandle>;
+  queryPermission?: (desc?: { mode?: 'read' | 'readwrite' }) => Promise<'granted' | 'denied' | 'prompt'>;
+  requestPermission?: (desc?: { mode?: 'read' | 'readwrite' }) => Promise<'granted' | 'denied' | 'prompt'>;
+}
+
+const EXT_IDB_NAME = 'meridian_ext_sync_db';
+const EXT_IDB_STORE = 'handles';
+const EXT_IDB_KEY = 'script_dir';
+let cachedExtDirHandle: ExtDirHandle | null = null;
+
+function openExtDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(EXT_IDB_NAME, 1);
+    req.onupgradeneeded = () => {
+      if (!req.result.objectStoreNames.contains(EXT_IDB_STORE)) {
+        req.result.createObjectStore(EXT_IDB_STORE);
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function saveExtDirHandle(handle: ExtDirHandle): Promise<void> {
+  cachedExtDirHandle = handle;
+  try {
+    const db = await openExtDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(EXT_IDB_STORE, 'readwrite');
+      tx.objectStore(EXT_IDB_STORE).put(handle, EXT_IDB_KEY);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  } catch {
+    // ignore IndexedDB unavailable
+  }
+}
+
+async function loadExtDirHandle(): Promise<ExtDirHandle | null> {
+  if (cachedExtDirHandle) return cachedExtDirHandle;
+  try {
+    const db = await openExtDb();
+    const handle = await new Promise<ExtDirHandle | null>((resolve, reject) => {
+      const tx = db.transaction(EXT_IDB_STORE, 'readonly');
+      const req = tx.objectStore(EXT_IDB_STORE).get(EXT_IDB_KEY);
+      req.onsuccess = () => resolve((req.result as ExtDirHandle | undefined) ?? null);
+      req.onerror = () => reject(req.error);
+    });
+    db.close();
+    if (handle) cachedExtDirHandle = handle;
+    return handle;
+  } catch {
+    return null;
+  }
+}
+
+async function clearExtDirHandle(): Promise<void> {
+  cachedExtDirHandle = null;
+  try {
+    const db = await openExtDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(EXT_IDB_STORE, 'readwrite');
+      tx.objectStore(EXT_IDB_STORE).delete(EXT_IDB_KEY);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  } catch {
+    // ignore
+  }
 }
 
 const savedEditorViewports = new Map<string, SavedEditorViewport>();
@@ -326,10 +396,12 @@ export const ScriptIdePanel: React.FC<PaneProps> = ({ openTemp }) => {
   const [newFileName, setNewFileName] = useState('');
   const [saveNote, setSaveNote] = useState('');
   const [extDirHandle, setExtDirHandle] = useState<ExtDirHandle | null>(null);
+  const [pendingExtHandle, setPendingExtHandle] = useState<ExtDirHandle | null>(null);
   const [extDirName, setExtDirName] = useState('');
   const [extLastSync, setExtLastSync] = useState('');
   const [extError, setExtError] = useState('');
   const extModifiedRef = useRef<Record<string, number>>({});
+  const extPollingRef = useRef(false);
   const draftModulesRef = useRef(draftModules);
   draftModulesRef.current = draftModules;
   const scriptsModulesRef = useRef(scripts?.modules);
@@ -685,6 +757,76 @@ export const ScriptIdePanel: React.FC<PaneProps> = ({ openTemp }) => {
     window.setTimeout(() => setSaveNote(''), 2000);
   };
 
+  const createDraftRef = useRef(createDraftModule);
+  createDraftRef.current = createDraftModule;
+
+  const attachExternalDir = async (dir: ExtDirHandle) => {
+    setExtError('');
+    const currentMods =
+      Object.keys(draftModulesRef.current).length > 0
+        ? draftModulesRef.current
+        : scriptsModulesRef.current ?? { main: '' };
+
+    const modifiedMap: Record<string, number> = {};
+    const existingLocal = new Set<string>();
+    let pulledCount = 0;
+
+    // 1. Read existing local .js files FIRST so we NEVER overwrite newer local edits
+    for await (const [entryName, handle] of dir.entries()) {
+      if (handle.kind !== 'file' || !entryName.endsWith('.js')) continue;
+      const modName = entryName.slice(0, -3);
+      if (!/^[A-Za-z0-9_-]+$/.test(modName)) continue;
+      existingLocal.add(modName);
+      try {
+        const f = await (handle as ExtFileHandle).getFile();
+        const text = await f.text();
+        modifiedMap[modName] = f.lastModified;
+        if (!(modName in currentMods)) {
+          createDraftRef.current(modName);
+          updateDraftRef.current(modName, text);
+          pulledCount += 1;
+        } else if (currentMods[modName] !== text) {
+          updateDraftRef.current(modName, text);
+          pulledCount += 1;
+        }
+      } catch {
+        // transient read error, poll will pick up
+      }
+    }
+
+    // 2. Only export modules that do NOT exist in the local directory yet
+    let exportedCount = 0;
+    for (const [modName, code] of Object.entries(currentMods)) {
+      if (existingLocal.has(modName)) continue;
+      const fh = await dir.getFileHandle(`${modName}.js`, { create: true });
+      const writable = await fh.createWritable();
+      await writable.write(code);
+      await writable.close();
+      const f = await fh.getFile();
+      modifiedMap[modName] = f.lastModified;
+      exportedCount += 1;
+    }
+
+    if (pulledCount > 0) {
+      await saveDraftRef.current();
+    }
+
+    extModifiedRef.current = modifiedMap;
+    await saveExtDirHandle(dir);
+    setPendingExtHandle(null);
+    setExtDirHandle(dir);
+    setExtDirName(dir.name);
+    if (pulledCount > 0 && exportedCount > 0) {
+      setExtLastSync(`已同步本地 ${pulledCount} 个、导出 ${exportedCount} 个`);
+    } else if (pulledCount > 0) {
+      setExtLastSync(`已从本地同步 ${pulledCount} 个文件，监听中`);
+    } else if (exportedCount > 0) {
+      setExtLastSync(`已导出 ${exportedCount} 个新文件，监听中`);
+    } else {
+      setExtLastSync(`已连接 ${dir.name}，监听中`);
+    }
+  };
+
   const connectExternalDir = async () => {
     setExtError('');
     const picker = (window as unknown as {
@@ -696,23 +838,7 @@ export const ScriptIdePanel: React.FC<PaneProps> = ({ openTemp }) => {
     }
     try {
       const dir = await picker({ mode: 'readwrite' });
-      const currentMods =
-        Object.keys(draftModulesRef.current).length > 0
-          ? draftModulesRef.current
-          : scriptsModulesRef.current ?? { main: '' };
-      const modifiedMap: Record<string, number> = {};
-      for (const [modName, code] of Object.entries(currentMods)) {
-        const fh = await dir.getFileHandle(`${modName}.js`, { create: true });
-        const writable = await fh.createWritable();
-        await writable.write(code);
-        await writable.close();
-        const f = await fh.getFile();
-        modifiedMap[modName] = f.lastModified;
-      }
-      extModifiedRef.current = modifiedMap;
-      setExtDirHandle(dir);
-      setExtDirName(dir.name);
-      setExtLastSync(`已导出 ${Object.keys(currentMods).length} 个文件，监听中`);
+      await attachExternalDir(dir);
     } catch (err) {
       if ((err as { name?: string })?.name !== 'AbortError') {
         setExtError(err instanceof Error ? err.message : '连接本地目录失败');
@@ -720,19 +846,68 @@ export const ScriptIdePanel: React.FC<PaneProps> = ({ openTemp }) => {
     }
   };
 
+  const resumeExternalDir = async () => {
+    if (!pendingExtHandle) return;
+    setExtError('');
+    try {
+      if (pendingExtHandle.requestPermission) {
+        const perm = await pendingExtHandle.requestPermission({ mode: 'readwrite' });
+        if (perm !== 'granted') {
+          setExtError('未授予目录读写权限');
+          return;
+        }
+      }
+      await attachExternalDir(pendingExtHandle);
+    } catch (err) {
+      setExtError(err instanceof Error ? err.message : '恢复目录连接失败');
+    }
+  };
+
   const disconnectExternalDir = () => {
+    void clearExtDirHandle();
     setExtDirHandle(null);
+    setPendingExtHandle(null);
     setExtDirName('');
     setExtLastSync('');
     setExtError('');
     extModifiedRef.current = {};
   };
 
+  // Auto-restore persisted directory handle across tab switches / page reloads
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const saved = await loadExtDirHandle();
+      if (!saved || cancelled) return;
+      try {
+        const perm = saved.queryPermission
+          ? await saved.queryPermission({ mode: 'readwrite' })
+          : 'granted';
+        if (cancelled) return;
+        if (perm === 'granted') {
+          await attachExternalDir(saved);
+        } else {
+          setPendingExtHandle(saved);
+          setExtDirName(saved.name);
+        }
+      } catch {
+        if (!cancelled) {
+          setPendingExtHandle(saved);
+          setExtDirName(saved.name);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   useEffect(() => {
     if (!extDirHandle) return;
     let cancelled = false;
     const poll = async () => {
-      if (cancelled) return;
+      if (cancelled || extPollingRef.current) return;
+      extPollingRef.current = true;
       try {
         let changed = false;
         const currentMods =
@@ -743,18 +918,26 @@ export const ScriptIdePanel: React.FC<PaneProps> = ({ openTemp }) => {
           if (handle.kind !== 'file' || !entryName.endsWith('.js')) continue;
           const modName = entryName.slice(0, -3);
           if (!/^[A-Za-z0-9_-]+$/.test(modName)) continue;
-          const file = await handle.getFile();
-          const prevTs = extModifiedRef.current[modName];
-          if (prevTs !== undefined && file.lastModified <= prevTs) continue;
-          const text = await file.text();
-          extModifiedRef.current[modName] = file.lastModified;
-          if (currentMods[modName] !== text) {
-            updateDraftRef.current(modName, text);
-            changed = true;
+          try {
+            const file = await (handle as ExtFileHandle).getFile();
+            const prevTs = extModifiedRef.current[modName];
+            if (prevTs !== undefined && file.lastModified <= prevTs) continue;
+            const text = await file.text();
+            extModifiedRef.current[modName] = file.lastModified;
+            if (currentMods[modName] !== text) {
+              if (!(modName in currentMods)) {
+                createDraftRef.current(modName);
+              }
+              updateDraftRef.current(modName, text);
+              changed = true;
+            }
+          } catch {
+            // Ignore transient VS Code atomic-save / lock errors and retry next poll
           }
         }
         if (changed && !cancelled) {
           await saveDraftRef.current();
+          setExtError('');
           const now = new Date();
           const hh = String(now.getHours()).padStart(2, '0');
           const mm = String(now.getMinutes()).padStart(2, '0');
@@ -763,8 +946,17 @@ export const ScriptIdePanel: React.FC<PaneProps> = ({ openTemp }) => {
         }
       } catch (err) {
         if (!cancelled) {
-          setExtError(err instanceof Error ? err.message : '读取外部目录失败');
+          const name = (err as { name?: string })?.name;
+          if (name === 'NotAllowedError') {
+            setPendingExtHandle(extDirHandle);
+            setExtDirHandle(null);
+            setExtError('目录授权已过期，请点击恢复同步');
+          } else {
+            setExtError(err instanceof Error ? err.message : '读取外部目录失败');
+          }
         }
+      } finally {
+        extPollingRef.current = false;
       }
     };
     const timer = window.setInterval(() => {
@@ -856,11 +1048,28 @@ export const ScriptIdePanel: React.FC<PaneProps> = ({ openTemp }) => {
             >
               外置同步:{extDirName} (断开)
             </button>
+          ) : pendingExtHandle ? (
+            <div className="flex items-center gap-1">
+              <button
+                onClick={() => void resumeExternalDir()}
+                className="pill-btn py-0 text-[10px] text-amber-300 border-amber-500/40 whitespace-nowrap"
+                title={`点击恢复监听本地目录 ${extDirName}（不会覆盖本地已有文件）`}
+              >
+                恢复同步:{extDirName}
+              </button>
+              <button
+                onClick={disconnectExternalDir}
+                className="pill-btn py-0 text-[10px] text-slate-400 whitespace-nowrap"
+                title="解除外置目录绑定"
+              >
+                ×
+              </button>
+            </div>
           ) : (
             <button
               onClick={() => void connectExternalDir()}
               className="pill-btn py-0 text-[10px] whitespace-nowrap"
-              title="通过 File System Access API 绑定本地文件夹，用 VS Code 等外置编辑器编辑 .js 并自动同步热重载"
+              title="通过 File System Access API 绑定本地文件夹，用 VS Code 等外置编辑器编辑 .js 并自动同步热重载（不会覆盖本地已有文件）"
             >
               外置编辑器
             </button>

@@ -13,7 +13,7 @@ import {
 } from '../types/meridian';
 
 type StatusFilter = 'all' | 'unclaimed' | 'listed' | 'owned' | 'mine' | 'city';
-type SortMode = 'slot' | 'mine_smelter' | 'power_water_station' | 'bio_greenhouse' | 'capacity' | 'price';
+type SortMode = 'slot' | 'mining_t1' | 'hydro_station_t1' | 'bio_farm_t1' | 'capacity' | 'price';
 
 function modColor(v: number): string {
   if (v >= 1.3) return 'text-emerald-300';
@@ -128,7 +128,7 @@ export const LandPanel: React.FC<PaneProps> = ({ params, setParams, openTemp }) 
         const pb = b.price ?? Number.POSITIVE_INFINITY;
         return pa - pb || a.slot_id - b.slot_id;
       }
-      if (sortBy === 'mine_smelter' || sortBy === 'power_water_station' || sortBy === 'bio_greenhouse') {
+      if (sortBy === 'mining_t1' || sortBy === 'hydro_station_t1' || sortBy === 'bio_farm_t1') {
         const ma = a.building_mods[sortBy] ?? 0;
         const mb = b.building_mods[sortBy] ?? 0;
         return mb - ma || a.slot_id - b.slot_id;
@@ -237,9 +237,9 @@ export const LandPanel: React.FC<PaneProps> = ({ params, setParams, openTemp }) 
           className="bg-[#161c24] border border-slate-700 rounded-sm px-1.5 py-0.5 text-[10px] text-slate-200 outline-none"
         >
           <option value="slot">按编号 #slotId</option>
-          <option value="mine_smelter">矿冶加成 ↓</option>
-          <option value="power_water_station">能水加成 ↓</option>
-          <option value="bio_greenhouse">农业加成 ↓</option>
+          <option value="mining_t1">采掘加成 ↓</option>
+          <option value="hydro_station_t1">水文加成 ↓</option>
+          <option value="bio_farm_t1">农牧加成 ↓</option>
           <option value="capacity">槽位数 ↓</option>
           <option value="price">价格 ↑</option>
         </select>
@@ -256,9 +256,9 @@ export const LandPanel: React.FC<PaneProps> = ({ params, setParams, openTemp }) 
             {filtered.map((t) => {
               const st = statusLabel(t);
               const isSel = selectedTile?.slot_id === t.slot_id;
-              const mineM = t.building_mods.mine_smelter ?? 1.0;
-              const pwM = t.building_mods.power_water_station ?? 1.0;
-              const bioM = t.building_mods.bio_greenhouse ?? 1.0;
+              const mineM = t.building_mods.mining_t1 ?? 1.0;
+              const pwM = t.building_mods.hydro_station_t1 ?? 1.0;
+              const bioM = t.building_mods.bio_farm_t1 ?? 1.0;
               const isDeveloped = t.status === 'owned' || t.status === 'listed';
               return (
                 <div

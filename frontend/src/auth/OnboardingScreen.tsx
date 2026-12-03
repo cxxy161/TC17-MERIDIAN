@@ -31,19 +31,31 @@ export interface OnboardingScreenProps {
 }
 
 const MOD_LABELS: Record<string, string> = {
-  power_water_station: '能源水站',
-  recycling_plant: '生态回收',
-  bio_greenhouse: '生态温室',
-  consumer_workshop: '消费工坊',
-  mine_smelter: '矿业冶炼',
-  infra_factory: '结构日用',
-  shipyard: '轨道船坞',
+  mining_t1: '地质采掘',
+  fluid_rig_t1: '流体抽采',
+  hydro_station_t1: '水文采集',
+  bio_farm_t1: '生态农牧',
+  power_t2: '基础能源',
+  refinery_t2: '初级精炼',
+  chem_t2: '基础化工',
+  prefab_t2: '初级构件',
+  recycling_t2: '资源再生',
+  food_t3: '食品饮料',
+  consumer_t3: '轻工消费',
+  materials_t3: '特种材料',
+  assembly_t3: '通用机电',
+  hightech_t4: '高精科技',
+  lifesupport_t4: '高端生活',
+  ship_mod_t4: '航天模组',
+  shipyard_t5: '轨道船坞',
+  luxury_t5: '顶级奢华',
+  warehouse: '地面仓库',
 };
 
 const PROF_KEY_BUILDINGS: Record<string, string[]> = {
-  env_recycle: ['power_water_station', 'recycling_plant'],
-  agri_bio: ['bio_greenhouse', 'consumer_workshop'],
-  mining_ind: ['mine_smelter', 'infra_factory'],
+  env_recycle: ['hydro_station_t1', 'power_t2', 'recycling_t2'],
+  agri_bio: ['bio_farm_t1', 'food_t3', 'consumer_t3'],
+  mining_ind: ['mining_t1', 'prefab_t2', 'refinery_t2'],
 };
 
 const ARCHETYPE_ZH: Record<string, string> = {
@@ -54,7 +66,7 @@ const ARCHETYPE_ZH: Record<string, string> = {
   temperate: '温带行星',
 };
 
-type TileSortMode = 'best' | 'mine_smelter' | 'power_water_station' | 'bio_greenhouse' | 'capacity' | 'slot';
+type TileSortMode = 'best' | 'mining_t1' | 'hydro_station_t1' | 'bio_farm_t1' | 'capacity' | 'slot';
 
 function tileScoreForProfession(tile: OnboardingTile, professionId: string): number {
   const keys = PROF_KEY_BUILDINGS[professionId] ?? [];
@@ -201,7 +213,7 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
     return list.slice().sort((a, b) => {
       if (tileSort === 'capacity') return b.capacity - a.capacity || a.slot_id - b.slot_id;
       if (tileSort === 'slot') return a.slot_id - b.slot_id;
-      if (tileSort === 'mine_smelter' || tileSort === 'power_water_station' || tileSort === 'bio_greenhouse') {
+      if (tileSort === 'mining_t1' || tileSort === 'hydro_station_t1' || tileSort === 'bio_farm_t1') {
         const ma = a.building_mods[tileSort] ?? 0;
         const mb = b.building_mods[tileSort] ?? 0;
         return mb - ma || b.capacity - a.capacity || a.slot_id - b.slot_id;
@@ -305,9 +317,9 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
       : 0;
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#161b22] text-slate-200">
+    <div className="flex min-h-[100dvh] w-full flex-col bg-[#161b22] text-slate-200 lg:h-screen lg:overflow-hidden">
       {/* Header */}
-      <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[rgba(56,189,248,0.16)] bg-[#232a36] px-4 py-2">
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[rgba(56,189,248,0.16)] bg-[#232a36] px-3 py-2 sm:px-4">
         <div className="flex flex-wrap items-center gap-2.5">
           <MeridianLogo className="w-5 h-5 shrink-0" />
           <span className="inline-flex items-center gap-1.5 rounded-[2px] border border-sky-400/35 bg-sky-500/15 px-2 py-0.5 text-[10px] font-semibold tracking-[0.16em] text-sky-300">
@@ -350,9 +362,9 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
 
       <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
         {/* Main telemetry + selection workspace */}
-        <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 overflow-hidden p-3 lg:grid-cols-[minmax(480px,1.15fr)_minmax(420px,1fr)]">
+        <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 overflow-y-auto p-2.5 sm:p-3 lg:overflow-hidden lg:grid-cols-[minmax(480px,1.15fr)_minmax(420px,1fr)]">
           {/* LEFT: Star System Orbit + Interactive 3D Globe + Planet Telemetry */}
-          <section className="flex min-h-0 flex-col overflow-hidden rounded-[2px] border border-[rgba(56,189,248,0.16)] bg-[#1b212b]">
+          <section className="flex min-h-[380px] flex-col overflow-hidden rounded-[2px] border border-[rgba(56,189,248,0.16)] bg-[#1b212b] lg:min-h-0">
             {/* Visual title bar & planet quick switcher */}
             <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-sky-500/15 bg-[#232a36] px-2.5 py-1.5">
               <div className="flex items-center gap-1.5 text-[10.5px] font-semibold text-sky-300">
@@ -659,9 +671,9 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
                 />
                 {([
                   ['best', '综合'],
-                  ['mine_smelter', '矿冶'],
-                  ['power_water_station', '能水'],
-                  ['bio_greenhouse', '农业'],
+                  ['mining_t1', '采掘'],
+                  ['hydro_station_t1', '水文'],
+                  ['bio_farm_t1', '农牧'],
                   ['capacity', '槽位'],
                   ['slot', '编号'],
                 ] as const).map(([key, label]) => (

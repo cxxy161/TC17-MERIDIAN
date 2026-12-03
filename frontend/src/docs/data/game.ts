@@ -558,7 +558,6 @@ export const GAME_ENTRIES: DocEntry[] = [
         kind: 'links',
         items: [
           { label: 'CatalogInfo', id: 'CatalogInfo' },
-          { label: '默认世界建筑与配方', id: 'constants/world-catalog' },
           { label: 'RESOURCES_ALL', id: 'RESOURCES_ALL' },
         ],
       },

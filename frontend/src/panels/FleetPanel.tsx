@@ -218,8 +218,7 @@ export const FleetPanel: React.FC<PaneProps> = ({ openTemp }) => {
 
   /**
    * Every shippable item at the current location, with the draft quantity clamped to what the hull
-   * could actually load. The fuel item's usable stock is reduced by the route's own fuel draw: the
-   * backend deducts `route.fuel` from the same store on top of any fuel loaded as cargo.
+   * could actually load. Route fuel is consumed from the ship's own fuel tank, not from warehouse stock.
    */
   const cargoPlan = useMemo<StockRow[]>(() => {
     if (!activeShip) return [];
@@ -228,15 +227,14 @@ export const FleetPanel: React.FC<PaneProps> = ({ openTemp }) => {
       // Unknown ids can linger in a store after a pack swap; the backend rejects them, so they are
       // never offered as cargo (isShippable() would otherwise treat an unknown id as shippable).
       if (!catalog.item(s.id) || !catalog.isShippable(s.id)) continue;
-      const fuelDraw = s.id === fuelItemId ? routeFuel : 0;
-      const max = Math.min(Math.max(0, s.have - fuelDraw), capacity);
+      const max = Math.min(Math.max(0, s.have), capacity);
       if (max <= 0) continue;
       const raw = cargoDraft[s.id] ?? 0;
       const qty = Number.isFinite(raw) ? Math.min(Math.max(0, Math.floor(raw)), max) : 0;
       rows.push({ id: s.id, have: s.have, max, qty });
     }
     return rows;
-  }, [activeShip, sourceInv, catalog, fuelItemId, routeFuel, capacity, cargoDraft]);
+  }, [activeShip, sourceInv, catalog, capacity, cargoDraft]);
 
   const cargoRows = useMemo(() => {
     const q = cargoQuery.trim().toLowerCase();
@@ -623,7 +621,6 @@ export const FleetPanel: React.FC<PaneProps> = ({ openTemp }) => {
                     <div className="border border-slate-800/70 rounded-sm divide-y divide-slate-800/40">
                       {cargoRows.map((r) => {
                         const def = catalog.item(r.id);
-                        const isFuel = r.id === fuelItemId;
                         return (
                           <div key={r.id} className="min-h-[34px] touch-row flex items-center gap-2 px-2 py-1 text-[11px]">
                             <button
@@ -633,11 +630,6 @@ export const FleetPanel: React.FC<PaneProps> = ({ openTemp }) => {
                             >
                               {catalog.itemName(r.id)}
                               <span className="mono text-[10px] text-slate-500 ml-1">({r.have})</span>
-                              {isFuel && routeFuel > 0 && (
-                                <span className="text-[9px] text-amber-300/80 ml-1">
-                                  含航线油耗 -{routeFuel}
-                                </span>
-                              )}
                               {def && (
                                 <span className="text-[9px] text-slate-600 ml-1">
                                   {catalog.roleLabel(def.role)}
