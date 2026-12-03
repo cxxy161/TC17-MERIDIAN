@@ -2827,25 +2827,25 @@
       "name": "总装小型飞船",
       "building_id": "assembly_t3",
       "tier": 3,
-      "cycle_ticks": 60,
-      "power_cost": 20,
-      "labor_cost": 75.0,
+      "cycle_ticks": 40,
+      "power_cost": 18,
+      "labor_cost": 65.0,
       "inputs": [
         {
           "item": "smelted_metal",
-          "qty": 40
+          "qty": 30
         },
         {
           "item": "mech_part",
-          "qty": 24
-        },
-        {
-          "item": "elec_part",
           "qty": 18
         },
         {
+          "item": "elec_part",
+          "qty": 14
+        },
+        {
           "item": "coolant",
-          "qty": 12
+          "qty": 8
         }
       ],
       "outputs": [

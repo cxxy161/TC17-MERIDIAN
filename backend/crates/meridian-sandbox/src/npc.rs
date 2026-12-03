@@ -2234,11 +2234,20 @@ pub fn decide_npc_intents_with_memory(
                 && cash_f > ref_p.min(last_p) * 1.2
             {
                 // Cap willing buy price by downstream economics (WTP); during stockout, do not pin to stale last_p
+                let is_ship_essential = Some((*item_id).as_str()) == fuel_item
+                    || Some((*item_id).as_str()) == repair_item;
                 let econ_cap = item_max_willing_pay
                     .get(*item_id)
                     .copied()
-                    .unwrap_or_else(|| ref_p * 2.5);
-                let is_stockout_need = q.best_ask.is_none() && need_target > 0;
+                    .unwrap_or_else(|| {
+                        if is_ship_essential {
+                            ref_p * 8.0
+                        } else {
+                            ref_p * 2.5
+                        }
+                    });
+                let is_stockout_need =
+                    q.best_ask.is_none() && (need_target > 0 || urgent_rep_here > 0);
                 let hard_bid_cap = if is_stockout_need {
                     econ_cap
                         .max(ref_p * 2.0)

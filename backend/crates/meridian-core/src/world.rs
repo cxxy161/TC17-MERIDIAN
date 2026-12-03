@@ -2097,9 +2097,45 @@ impl World {
                 (want_qty, b, true)
             };
 
+            let live_cost_anchor = self
+                .catalog
+                .recipes
+                .values()
+                .filter(|r| r.enabled && r.outputs.iter().any(|o| o.item == *item))
+                .filter_map(|r| {
+                    let out_q = r
+                        .outputs
+                        .iter()
+                        .find(|o| o.item == *item)
+                        .map(|o| o.qty)
+                        .unwrap_or(1)
+                        .max(1) as Money;
+                    let in_sum: Money = r
+                        .inputs
+                        .iter()
+                        .map(|io| {
+                            let ip = st.ema_slow.get(&io.item).copied().unwrap_or_else(|| {
+                                to_money(
+                                    self.catalog
+                                        .items
+                                        .get(&io.item)
+                                        .map(|it| it.ref_price * self.cpi)
+                                        .unwrap_or(1.0),
+                                )
+                            });
+                            ip.saturating_mul(io.qty as Money)
+                        })
+                        .sum();
+                    let labor_m = to_money(r.labor_cost * self.cpi);
+                    Some(in_sum.saturating_add(labor_m) / out_q)
+                })
+                .min()
+                .unwrap_or(base_ref_m);
+            let planet_ref_cap = base_ref_m.max(live_cost_anchor).saturating_mul(6);
             let clean_bid = raw_bid
                 .min(ramp_cap)
                 .min(band_cap)
+                .min(planet_ref_cap)
                 .max(to_money(0.02 * self.cpi));
             let Some(needed_escrow) = checked_notional(order_qty, clean_bid) else {
                 continue;
