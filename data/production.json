@@ -1829,27 +1829,23 @@
       "name": "标准燃料炼制",
       "building_id": "chem_t2",
       "tier": 2,
-      "cycle_ticks": 16,
+      "cycle_ticks": 10,
       "power_cost": 6,
-      "labor_cost": 20.0,
+      "labor_cost": 16.0,
       "inputs": [
         {
           "item": "crude_oil",
           "qty": 20
-        },
-        {
-          "item": "hydrogen",
-          "qty": 14
         }
       ],
       "outputs": [
         {
           "item": "fuel",
-          "qty": 30
+          "qty": 40
         }
       ],
       "enabled": true,
-      "notes": "T2 飞船与发电燃料"
+      "notes": "T2 原油直炼飞船与发电燃料"
     },
     {
       "id": "make_synth_fiber",
