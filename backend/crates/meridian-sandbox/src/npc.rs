@@ -1871,9 +1871,14 @@ pub fn decide_npc_intents_with_memory(
             && urgent_repair_at_station.contains_key(sid))
             || (Some(item_id.as_str()) == fuel_item
                 && urgent_fuel_at_station.contains_key(sid));
+        let is_ship_order = matches!(
+            item_id.as_str(),
+            "ship_small" | "ship_medium" | "ship_large"
+        );
         let is_unneeded_buy = o.side == OrderSide::Buy
             && !needed_items.contains_key(item_id)
             && !is_urgent_rep
+            && !(is_ship_order && snap.company.ships.len() < 4)
             && age >= 18;
         let q_opt = snap.quotes.get(sid).and_then(|m| m.get(item_id));
         let band_base_m = q_opt
@@ -2521,6 +2526,34 @@ pub fn decide_npc_intents_with_memory(
                                 break 'ship_search;
                             }
                         }
+                    }
+                }
+            }
+            // If no seller ask exists yet, post a standing limit bid at home_sid so assembly_t3 factories see demand
+            if !bought_ship
+                && total_owned_item("ship_small") == 0
+                && total_owned_item("ship_medium") == 0
+                && intents.len() < MAX_INTENTS_PER_TICK
+                && !own_orders_by_key.contains_key(&(home_sid.clone(), "ship_small".to_string()))
+            {
+                if let Some(q) = snap.quotes.get(home_sid.as_str()).and_then(|m| m.get("ship_small")) {
+                    let ref_s = ref_item_price("ship_small");
+                    let band_base_m = if q.last_price > 0 {
+                        q.last_price
+                    } else {
+                        to_money(ref_s)
+                    };
+                    let band_cap_f = from_money(price_band_max(band_base_m));
+                    let bid_f = (ref_s * 1.25).min(band_cap_f * 0.90);
+                    if bid_f > 1.0 && cash_f > bid_f + safety_cash_floor {
+                        intents.push(Intent::CreateOrder {
+                            station_id: home_sid.clone(),
+                            side: OrderSide::Buy,
+                            item_id: "ship_small".to_string(),
+                            qty: 1,
+                            price: to_money(bid_f),
+                        });
+                        bought_ship = true;
                     }
                 }
             }

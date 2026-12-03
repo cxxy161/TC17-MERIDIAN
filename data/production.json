@@ -999,8 +999,8 @@
       "role": "capital",
       "profession": "mining_ind",
       "demand_category": "infra_tools",
-      "wealth_tier": 5,
-      "step_depth": 4,
+      "wealth_tier": 3,
+      "step_depth": 3,
       "volume": 20.0,
       "mass": 30.0,
       "base_demand_per_1k": 0.0,
@@ -1008,7 +1008,7 @@
       "tags": [
         "ship"
       ],
-      "ref_price": 790.72
+      "ref_price": 650.0
     },
     {
       "id": "ship_medium",
@@ -2825,41 +2825,37 @@
     {
       "id": "build_ship_small",
       "name": "总装小型飞船",
-      "building_id": "shipyard_t5",
-      "tier": 5,
-      "cycle_ticks": 85,
-      "power_cost": 40,
-      "labor_cost": 160.0,
+      "building_id": "assembly_t3",
+      "tier": 3,
+      "cycle_ticks": 60,
+      "power_cost": 20,
+      "labor_cost": 75.0,
       "inputs": [
         {
-          "item": "ship_frame",
-          "qty": 4
+          "item": "smelted_metal",
+          "qty": 40
         },
         {
-          "item": "ship_thruster",
-          "qty": 3
+          "item": "mech_part",
+          "qty": 24
         },
         {
-          "item": "ship_cargo_mod",
-          "qty": 3
+          "item": "elec_part",
+          "qty": 18
         },
         {
-          "item": "ship_ctrl_mod",
-          "qty": 3
-        },
-        {
-          "item": "life_support",
-          "qty": 2
+          "item": "coolant",
+          "qty": 12
         }
       ],
       "outputs": [
         {
           "item": "ship_small",
-          "qty": 2
+          "qty": 1
         }
       ],
       "enabled": true,
-      "notes": "T5 轻量级货运飞船"
+      "notes": "T3 通用机电总装轻型货船"
     },
     {
       "id": "build_ship_medium",
