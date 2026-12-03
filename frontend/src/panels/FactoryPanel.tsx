@@ -4,16 +4,8 @@ import type { PaneProps } from '../layout/paneRegistry';
 import { useCatalogIndex, useWorldIndex } from '../entities/hooks';
 import { useGameStore } from '../store/useGameStore';
 import { SearchSelect, type PickerOption } from '../components/SearchSelect';
-import { VirtualList } from '../components/VirtualList';
 import type { BuildingDef, BuildingView, PlotView, RecipeDef, SiteView } from '../types/meridian';
 import { READ_ONLY_OBSERVATION_MODE } from '../types/meridian';
-
-/**
- * Virtualization note: a plot card holds a variable number of buildings, so "one row per plot"
- * cannot have a fixed height. Instead the list is flattened to *building rows*, *construction site
- * rows*, plus one *buildable slot row* per plot with free capacity — all sharing ROW_HEIGHT.
- */
-const ROW_HEIGHT = 92;
 
 type FactoryRow =
   | { kind: 'building'; plot: PlotView; building: BuildingView }
@@ -55,7 +47,7 @@ function loadSortMode(): FactorySortMode {
   } catch {
     // ignore
   }
-  return 'custom';
+  return 'default';
 }
 
 export const FactoryPanel: React.FC<PaneProps> = ({ params, setParams, openTemp }) => {
@@ -370,7 +362,7 @@ export const FactoryPanel: React.FC<PaneProps> = ({ params, setParams, openTemp 
     );
   }
 
-  const renderBuilding = (plot: PlotView, b: BuildingView) => {
+  const renderBuilding = (plot: PlotView, b: BuildingView, insidePlotGroup = false) => {
     const pct = b.cycle_ticks > 0 ? Math.min(100, Math.round((b.progress / b.cycle_ticks) * 100)) : 0;
     const recipeOptions = recipeOptionsByBuilding.get(b.building_type) ?? [];
     const recipeDef = catalog.recipe(b.recipe_id);
@@ -393,12 +385,16 @@ export const FactoryPanel: React.FC<PaneProps> = ({ params, setParams, openTemp 
       }
     }
     const isStalled = b.active && !!stallReason;
+    const isPinned = pinnedSet.has(b.id);
 
     return (
       <div
-        className={`h-full border bg-[#1b212b] rounded-sm px-2 py-1 flex flex-col justify-center gap-1 ${
-          isStalled ? 'border-rose-500/45' : 'border-slate-800/80'
-        }`}
+        key={b.id}
+        className={`${
+          insidePlotGroup
+            ? 'border-t border-slate-800/70 px-2.5 py-1.5'
+            : `border rounded-sm px-2.5 py-1.5 ${isStalled ? 'border-rose-500/45 bg-[#1b212b]' : 'border-slate-800/80 bg-[#1b212b]'}`
+        } flex flex-col gap-1`}
       >
         <div className="flex items-center gap-2 min-w-0">
           <span
@@ -411,29 +407,31 @@ export const FactoryPanel: React.FC<PaneProps> = ({ params, setParams, openTemp 
             <span className="text-[9px] mono text-amber-300/90">T{b.tier ?? 1}</span>{' '}
             <span className="text-[9px] mono text-slate-500">#{b.id}</span>
           </span>
-          <span className="text-[9px] mono text-slate-500 truncate">
-            地块 #{plot.id} · {plot.terrain_name}
-            {(b.tier ?? 1) >= 3 && (
-              <span
-                className={`ml-1.5 ${
-                  (b.durability ?? 100) <= 0
-                    ? 'text-rose-400 font-semibold'
-                    : (b.durability ?? 100) < 50
-                      ? 'text-amber-300'
-                      : 'text-slate-400'
-                }`}
-              >
-                · 耐久 {(b.durability ?? 100).toFixed(0)}%
-              </span>
-            )}
-          </span>
+          {!insidePlotGroup && (
+            <span className="text-[9px] mono px-1 py-0 rounded-[2px] border border-slate-700/70 bg-[#151a22] text-slate-400 shrink-0">
+              地块 #{plot.id} · {plot.terrain_name}
+            </span>
+          )}
+          {(b.tier ?? 1) >= 3 && (
+            <span
+              className={`text-[9px] mono shrink-0 ${
+                (b.durability ?? 100) <= 0
+                  ? 'text-rose-400 font-semibold'
+                  : (b.durability ?? 100) < 50
+                    ? 'text-amber-300'
+                    : 'text-slate-400'
+              }`}
+            >
+              耐久 {(b.durability ?? 100).toFixed(0)}%
+            </span>
+          )}
           <div className="ml-auto flex items-center gap-1 shrink-0">
             <button
               type="button"
               onClick={() => togglePin(b.id)}
-              title={pinnedSet.has(b.id) ? '取消置顶' : '置顶此工厂'}
-              className={`pill-btn p-0.5 ${
-                pinnedSet.has(b.id) ? 'text-amber-300 border-amber-500/50 bg-amber-500/15' : 'text-slate-500'
+              title={isPinned ? '取消置顶' : '置顶此工厂'}
+              className={`p-0.5 rounded-[2px] transition-colors ${
+                isPinned ? 'text-amber-300 hover:text-amber-200' : 'text-slate-600 hover:text-slate-300'
               }`}
             >
               <Pin className="w-3 h-3" />
@@ -442,7 +440,7 @@ export const FactoryPanel: React.FC<PaneProps> = ({ params, setParams, openTemp 
               type="button"
               onClick={() => moveBuilding(b.id, -1)}
               title="上移排序"
-              className="pill-btn p-0.5 text-slate-500 hover:text-slate-200"
+              className="p-0.5 text-slate-600 hover:text-slate-200 transition-colors"
             >
               <ArrowUp className="w-3 h-3" />
             </button>
@@ -450,7 +448,7 @@ export const FactoryPanel: React.FC<PaneProps> = ({ params, setParams, openTemp 
               type="button"
               onClick={() => moveBuilding(b.id, 1)}
               title="下移排序"
-              className="pill-btn p-0.5 text-slate-500 hover:text-slate-200"
+              className="p-0.5 text-slate-600 hover:text-slate-200 transition-colors"
             >
               <ArrowDown className="w-3 h-3" />
             </button>
@@ -560,7 +558,7 @@ export const FactoryPanel: React.FC<PaneProps> = ({ params, setParams, openTemp 
     );
   };
 
-  const renderSite = (plot: PlotView, site: SiteView) => {
+  const renderSite = (plot: PlotView, site: SiteView, insidePlotGroup = false) => {
     const def = catalog.building(site.building_type);
     const totalTicks = def?.build_ticks ?? Math.max(1, site.ticks_remaining);
     const doneTicks = Math.max(0, totalTicks - site.ticks_remaining);
@@ -568,16 +566,25 @@ export const FactoryPanel: React.FC<PaneProps> = ({ params, setParams, openTemp 
     const eff = plot.building_mods[site.building_type] ?? 1;
 
     return (
-      <div className="h-full border border-amber-500/35 bg-[#1b212b] rounded-sm px-2 py-1 flex flex-col justify-center gap-1">
+      <div
+        key={`site-${site.id}`}
+        className={`${
+          insidePlotGroup
+            ? 'border-t border-amber-500/25 px-2.5 py-1.5 bg-amber-500/[0.03]'
+            : 'border border-amber-500/35 bg-[#1b212b] rounded-sm px-2.5 py-1.5'
+        } flex flex-col gap-1`}
+      >
         <div className="flex items-center gap-2 min-w-0">
           <span className="w-1 h-4 shrink-0 bg-amber-400" />
           <span className="text-[11px] font-medium text-amber-200 truncate">
             建造中 · {catalog.buildingName(site.building_type)}{' '}
             <span className="text-[9px] mono text-slate-500">工地 #{site.id}</span>
           </span>
-          <span className="text-[9px] mono text-slate-500 truncate">
-            地块 #{plot.id} · {plot.terrain_name}
-          </span>
+          {!insidePlotGroup && (
+            <span className="text-[9px] mono text-slate-500 truncate">
+              地块 #{plot.id} · {plot.terrain_name}
+            </span>
+          )}
           <span className="ml-auto text-[10px] mono px-1.5 py-0.5 rounded-sm border border-amber-500/35 bg-amber-500/10 text-amber-200 shrink-0">
             预计 T#{site.finish_tick} 完工
           </span>
@@ -604,17 +611,35 @@ export const FactoryPanel: React.FC<PaneProps> = ({ params, setParams, openTemp 
     );
   };
 
-  const renderSlot = (plot: PlotView) => (
-    <div className="h-full border border-dashed border-slate-700/80 bg-[#1b212b]/60 rounded-sm px-2 py-1 flex flex-col justify-center gap-1">
-      <div className="flex items-center gap-2 min-w-0">
-        <span className="text-[11px] text-slate-300 truncate">
-          地块 #{plot.id} · {plot.terrain_name}
+  const renderSlot = (plot: PlotView, insidePlotGroup = false) => (
+    <div
+      key={`slot-${plot.id}`}
+      className={`${
+        insidePlotGroup
+          ? 'border-t border-dashed border-slate-700/70 bg-[#161c24]/70 px-2.5 py-1.5'
+          : 'border border-dashed border-slate-700/80 bg-[#1b212b]/60 rounded-sm px-2.5 py-1.5'
+      } flex flex-col gap-1`}
+    >
+      <div className="flex flex-wrap items-center gap-2 min-w-0">
+        {!insidePlotGroup && (
+          <span className="text-[11px] text-slate-300 truncate">
+            地块 #{plot.id} · {plot.terrain_name}
+          </span>
+        )}
+        <span className="text-[9.5px] mono text-slate-400 shrink-0">
+          剩余空槽 {plot.capacity - plot.used_slots}/{plot.capacity}
         </span>
-        <span className="text-[9px] mono text-slate-500 shrink-0">
-          空地 · 槽位 {plot.used_slots}/{plot.capacity}
-        </span>
-        <div className="ml-auto shrink-0">
-          {writable ? (
+        {writable ? (
+          <div className="ml-auto flex items-center gap-1.5 shrink-0 flex-wrap">
+            <SearchSelect
+              options={buildingOptions}
+              value={buildType}
+              onChange={(id) => setParams({ buildingId: id })}
+              facets={[{ key: 'profession', label: '职业', values: catalog.facets.profession }]}
+              placeholder="选择要建造的建筑…"
+              emptyLabel="选择建造类型"
+              className="w-[175px]"
+            />
             <button
               disabled={!buildType}
               onClick={() => {
@@ -624,44 +649,28 @@ export const FactoryPanel: React.FC<PaneProps> = ({ params, setParams, openTemp 
                   });
                 }
               }}
-              className="cta-blue text-[10px] py-0.5 px-2 disabled:opacity-40"
+              className="cta-blue text-[10px] py-0.5 px-2.5 disabled:opacity-40 whitespace-nowrap"
             >
-              建造 {buildType ? catalog.buildingName(buildType) : ''}
+              建造
             </button>
-          ) : (
-            <span className="text-[9px] text-slate-500">纯代码观察模式：请在脚本中建造</span>
-          )}
-        </div>
+          </div>
+        ) : (
+          <span className="ml-auto text-[9px] text-slate-500">纯代码观察模式：请在脚本中建造</span>
+        )}
       </div>
       <span className="text-[9px] text-slate-500 truncate">
         {buildDef
           ? `造价 ${costText(buildDef)} · 占 ${buildDef.slots_used} 槽位 · ${buildDef.build_ticks} 回合 · ${catalog.professionName(buildDef.profession)}`
-          : '在顶部选择要建造的建筑类型'}
+          : '选择要建造的建筑类型'}
       </span>
     </div>
   );
 
   return (
     <div className="h-full flex flex-col bg-[#202732] text-slate-200 overflow-hidden">
-      <div className="px-2 py-1.5 border-b border-sky-500/10 bg-[#232a36] flex items-center gap-2 shrink-0 flex-wrap">
+      <div className="px-2.5 py-1.5 border-b border-sky-500/10 bg-[#232a36] flex items-center gap-2 shrink-0 flex-wrap">
         {planetPicker}
         <span className="text-[10px] mono text-slate-500">{planet.archetype}</span>
-        <span className="w-px h-3.5 bg-slate-700" />
-        <SearchSelect
-          options={buildingOptions}
-          value={buildType}
-          onChange={(id) => setParams({ buildingId: id })}
-          facets={[{ key: 'profession', label: '职业', values: catalog.facets.profession }]}
-          placeholder="搜索建筑 / 职业 / 造价…"
-          emptyLabel="选择建造类型"
-          className="max-w-[190px]"
-        />
-        {buildDef && (
-          <span className="text-[9px] text-slate-500 truncate max-w-[240px] hidden sm:inline">
-            {costText(buildDef)} · {buildDef.slots_used} 槽 · {buildDef.build_ticks} 回合 ·{' '}
-            {catalog.professionName(buildDef.profession)}
-          </span>
-        )}
         {buildTypeInvalid && (
           <span className="text-[9px] text-amber-300 whitespace-nowrap">
             建筑类型「{buildTypeParam}」不存在，已回退默认
@@ -673,30 +682,25 @@ export const FactoryPanel: React.FC<PaneProps> = ({ params, setParams, openTemp 
         </span>
       </div>
 
-      <div className="px-2 py-1 bg-[#252e3b] border-b border-slate-800/80 flex flex-wrap items-center gap-1.5 text-[10px] shrink-0">
-        {([
-          ['all', '全部'],
-          ['running', '运行中'],
-          ['stalled', '停产'],
-          ['paused', '待机'],
-          ['sites', '在建'],
-          ['slots', '空槽位'],
-        ] as const).map(([key, label]) => (
-          <button
-            key={key}
-            type="button"
-            onClick={() => setCatFilter(key)}
-            className={`pill-btn py-0 text-[9.5px] ${catFilter === key ? 'active text-sky-300 border-sky-500/50' : 'text-slate-400'}`}
-          >
-            {label}
-          </button>
-        ))}
+      <div className="px-2.5 py-1 bg-[#1b212b] border-b border-slate-800/80 flex flex-wrap items-center gap-2 text-[10px] shrink-0">
+        <select
+          value={catFilter}
+          onChange={(e) => setCatFilter(e.target.value as FactoryCategoryFilter)}
+          className="bg-[#161c24] border border-slate-700 rounded-sm px-1.5 py-0.5 text-[10px] text-slate-200 outline-none"
+        >
+          <option value="all">状态：全部</option>
+          <option value="running">状态：运行中</option>
+          <option value="stalled">状态：停产</option>
+          <option value="paused">状态：待机</option>
+          <option value="sites">状态：在建</option>
+          <option value="slots">状态：空槽位</option>
+        </select>
         <select
           value={typeFilter}
           onChange={(e) => setTypeFilter(e.target.value)}
-          className="bg-[#161c24] border border-slate-700 rounded-sm px-1.5 py-0 text-[9.5px] text-slate-200 outline-none"
+          className="bg-[#161c24] border border-slate-700 rounded-sm px-1.5 py-0.5 text-[10px] text-slate-200 outline-none"
         >
-          <option value="all">全部类型 ({stats.buildingCount})</option>
+          <option value="all">类型：全部 ({stats.buildingCount})</option>
           {ownedBuildingTypes.map(([bt, cnt]) => (
             <option key={bt} value={bt}>
               {catalog.buildingName(bt)} ({cnt})
@@ -706,24 +710,21 @@ export const FactoryPanel: React.FC<PaneProps> = ({ params, setParams, openTemp 
         <select
           value={sortMode}
           onChange={(e) => changeSortMode(e.target.value as FactorySortMode)}
-          className="bg-[#161c24] border border-slate-700 rounded-sm px-1.5 py-0 text-[9.5px] text-slate-200 outline-none"
+          className="bg-[#161c24] border border-slate-700 rounded-sm px-1.5 py-0.5 text-[10px] text-slate-200 outline-none"
         >
-          <option value="custom">自定义排序</option>
-          <option value="default">按地块默认</option>
-          <option value="tier_desc">等级 T↓</option>
-          <option value="tier_asc">等级 T↑</option>
-          <option value="name">按名称</option>
+          <option value="default">排序：按地块分组</option>
+          <option value="custom">排序：自定义</option>
+          <option value="tier_desc">排序：等级 T↓</option>
+          <option value="tier_asc">排序：等级 T↑</option>
+          <option value="name">排序：按名称</option>
         </select>
-        <span className="ml-auto text-[9px] text-slate-500">
+        <span className="ml-auto text-[9.5px] mono text-slate-500">
           回合 {world.tick} · {planet.population > 0 ? `人口 ${Math.round(planet.population).toLocaleString()}` : '无人'}
         </span>
       </div>
 
-      <VirtualList
-        className="flex-1 min-h-0 overflow-y-auto"
-        count={rows.length}
-        rowHeight={ROW_HEIGHT}
-        emptyState={
+      <div className="flex-1 min-h-0 overflow-y-auto p-2 space-y-2">
+        {plots.length === 0 ? (
           <div className="metric-card text-center py-6 text-slate-500 text-[11px] space-y-2">
             <div>当前公司在该星球尚未拥有地块，请先购买工业用地。</div>
             <button
@@ -733,21 +734,58 @@ export const FactoryPanel: React.FC<PaneProps> = ({ params, setParams, openTemp 
               前往地块浏览购地
             </button>
           </div>
-        }
-        renderRow={(idx) => {
-          const row = rows[idx];
-          // The row wrapper owns the gutter; absolute rows must not receive flow margins.
-          return (
-            <div className="h-full px-2 pt-1">
-              {row.kind === 'building'
-                ? renderBuilding(row.plot, row.building)
-                : row.kind === 'site'
-                  ? renderSite(row.plot, row.site)
-                  : renderSlot(row.plot)}
-            </div>
-          );
-        }}
-      />
+        ) : sortMode === 'default' ? (
+          <>
+            {rows.some((r) => r.kind === 'building' && pinnedSet.has(r.building.id)) && (
+              <div className="border border-amber-500/35 bg-[#19202a] rounded-sm overflow-hidden">
+                <div className="px-2.5 py-1 bg-amber-500/10 border-b border-amber-500/20 flex items-center gap-1.5 text-[10px] text-amber-300 font-medium">
+                  <Pin className="w-3 h-3" />
+                  <span>置顶设施</span>
+                </div>
+                {rows
+                  .filter((r): r is Extract<FactoryRow, { kind: 'building' }> => r.kind === 'building' && pinnedSet.has(r.building.id))
+                  .map((r) => renderBuilding(r.plot, r.building, false))}
+              </div>
+            )}
+            {plots.map((plot) => {
+              const pBuildings = (buildingsByPlot.get(plot.id) ?? []).filter((b) => {
+                if (catFilter === 'sites' || catFilter === 'slots') return false;
+                if (typeFilter !== 'all' && b.building_type !== typeFilter) return false;
+                if (catFilter === 'running' && (!b.active || isBuildingStalled(b))) return false;
+                if (catFilter === 'stalled' && !isBuildingStalled(b)) return false;
+                if (catFilter === 'paused' && b.active) return false;
+                return true;
+              });
+              const pSites = typeFilter === 'all' && (catFilter === 'all' || catFilter === 'sites') ? (sitesByPlot.get(plot.id) ?? []) : [];
+              const showSlot = typeFilter === 'all' && (catFilter === 'all' || catFilter === 'slots') && plot.used_slots < plot.capacity;
+              if (pBuildings.length === 0 && pSites.length === 0 && !showSlot) return null;
+              return (
+                <div key={plot.id} className="border border-slate-700/70 bg-[#181e27] rounded-sm overflow-hidden">
+                  <div className="px-2.5 py-1 bg-[#222936] flex items-center justify-between gap-2 text-[10px]">
+                    <span className="font-medium text-slate-200">
+                      地块 #{plot.id} · <span className="text-sky-300">{plot.terrain_name}</span>
+                    </span>
+                    <span className="mono text-slate-400">
+                      槽位 {plot.used_slots}/{plot.capacity}
+                    </span>
+                  </div>
+                  {pBuildings.map((b) => renderBuilding(plot, b, true))}
+                  {pSites.map((s) => renderSite(plot, s, true))}
+                  {showSlot && renderSlot(plot, true)}
+                </div>
+              );
+            })}
+          </>
+        ) : (
+          rows.map((row) =>
+            row.kind === 'building'
+              ? renderBuilding(row.plot, row.building, false)
+              : row.kind === 'site'
+                ? renderSite(row.plot, row.site, false)
+                : renderSlot(row.plot, false),
+          )
+        )}
+      </div>
     </div>
   );
 };

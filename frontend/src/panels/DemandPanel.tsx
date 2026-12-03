@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { AlertTriangle, ArrowDown, ArrowUp, Search } from 'lucide-react';
 import type { PaneProps } from '../layout/paneRegistry';
 import { useCatalogIndex, useWorldIndex } from '../entities/hooks';
+import { useGameStore } from '../store/useGameStore';
 import { SearchSelect, type PickerFacet, type PickerOption } from '../components/SearchSelect';
 import { VirtualList } from '../components/VirtualList';
 import { stationIdForPlanet } from '../types/meridian';
@@ -36,6 +37,9 @@ export const DemandPanel: React.FC<PaneProps> = ({ params, setParams, openTemp }
 
   const planetId = params.planetId;
   const planet = world.planet(planetId);
+  const byproductBacklog = useGameStore((s) =>
+    planetId ? s.state?.player_snapshot?.planets?.[planetId]?.byproduct_backlog : undefined,
+  );
   const stationId = planet ? stationIdForPlanet(planet.id) : null;
 
   const [query, setQuery] = useState('');
@@ -207,6 +211,28 @@ export const DemandPanel: React.FC<PaneProps> = ({ params, setParams, openTemp }
           <strong className="text-amber-300 mono">{totals.gap}</strong>
         </span>
       </div>
+
+      {(() => {
+        const entries = Object.entries(byproductBacklog ?? {}).filter(([, qty]) => qty > 0);
+        if (entries.length === 0 && (planet.waste_backlog ?? 0) <= 0) return null;
+        const list: Array<[string, number]> = entries.length > 0 ? entries : [['waste', planet.waste_backlog]];
+        return (
+          <div className="px-3 py-1 bg-[#171c25] border-b border-slate-800/80 flex items-center gap-2 text-[10px] shrink-0 flex-wrap">
+            <span className="text-slate-500">城市待消纳副产物：</span>
+            {list.map(([itemId, qty]) => (
+              <button
+                key={itemId}
+                type="button"
+                onClick={() => openTemp('item', { itemId })}
+                className="mono px-1.5 py-0 rounded-[2px] border border-slate-700/80 bg-[#1e2531] text-slate-300 hover:border-sky-500/50 hover:text-sky-300"
+                title={`点击查看 ${catalog.itemName(itemId)} 详情（API: Game.planets['${planet.id}'].byproducts['${itemId}']）`}
+              >
+                {catalog.itemName(itemId)} <strong className="text-amber-300">{qty.toLocaleString()}</strong>
+              </button>
+            ))}
+          </div>
+        );
+      })()}
 
       <div className="px-2 py-1 border-b border-slate-800/80 flex items-center gap-1.5 flex-wrap shrink-0">
         <div className="flex items-center gap-1.5 px-2 py-0.5 bg-[#1b212b] border border-slate-700 rounded-sm flex-1 min-w-[140px]">
